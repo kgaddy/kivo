@@ -32,12 +32,13 @@ sealed class PlaybackChecks : HttpMessageHandler
         public UnityEngine.Texture Picture => null;
         public Uri Source;
         public int VolumePercent;
-        public bool Closed, Muted;
+        public bool Closed, Muted, Exact;
+        public int Jumps;
         public void Open(Uri source,long ms,bool pause) { Source=source; Position=ms; }
         public MediaState Poll() => State;
         public void Volume(int percent) => VolumePercent=percent;
         public void Pause(bool pause) { }
-        public void Seek(long ms) => Position=ms;
+        public void Seek(long ms,bool exact) { Position=ms; Exact=exact; Jumps++; }
         public void Dispose() => Closed=true;
     }
 
@@ -113,10 +114,36 @@ sealed class PlaybackChecks : HttpMessageHandler
             "Confirmed mixer stall skips automatic audio retry even after playback recovered");
         play.RestartAudio(true);
         Expect(current.Muted && current.Position==21500,"Bypass frozen output at the latest position");
+        current.State=MediaState.Ready;
+        play.Tick();
+        play.Seek(34000);
+        Expect(current.Jumps==1 && current.Exact && play.Position==34000 && play.Loading,"First skip goes at once");
+        current.State=MediaState.Opening;
+        play.Seek(play.Position+10000);
+        play.Tick();
+        play.Seek(play.Position+10000);
+        play.Tick();
+        Expect(current.Jumps==1 && play.Position==54000,"Skips during a jump add up without fetching");
+        current.State=MediaState.Ready;
+        current.Position=24100;
+        play.Tick();
+        Expect(play.Position==54000 && play.Loading,"The bar never falls back to an earlier jump");
+        UnityEngine.Time.unscaledTime+=.3f;
+        play.Tick();
+        Expect(current.Jumps==2 && current.Position==44000,"Only the last place is fetched");
+        play.Tick();
+        Expect(play.Playing && play.Position==54000,"Playing from the last place");
+        play.Seek(40000,false);
+        Expect(!current.Exact,"A drag settles for a keyframe");
+        play.Seek(5000);
+        UnityEngine.Time.unscaledTime+=.3f;
+        play.Tick();
+        Expect(current.Source.AbsoluteUri.EndsWith("/a") && current.Position==5000,"Jump into an earlier part");
+        play.Tick();
         current.State=MediaState.TimedOut;
         play.Tick();
         Expect(play.Error?.Contains("timed out")==true && !play.Playing,"Timeout classification");
         Expect(server.starts==1 && server.fallbacks==0 && server.stops==1,"One play, no transcodes, one stop");
-        Console.WriteLine("Passed pause, rebuffer, audio recovery, muted playback and timeout checks.");
+        Console.WriteLine("Passed pause, rebuffer, skipping, audio recovery, muted playback and timeout checks.");
     }
 }

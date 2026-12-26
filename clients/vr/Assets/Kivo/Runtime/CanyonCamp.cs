@@ -10,11 +10,13 @@ namespace Kivo.VR
             const float floor=-1.2f;
             var sand=Surface(.35f,1.3f); var dunes=Surface(.5f,0); dunes.Far=true;
             var cliff=Surface(.25f,1.1f,pattern:6); var mesa=Surface(.25f,0,pattern:6); mesa.Far=true;
-            var rock=Surface(.4f,1.2f); var bark=Surface(.4f,.9f,pattern:4); var plant=Surface(.3f,.8f);
+            var rock=Surface(.4f,1.2f); var bark=Surface(.35f,1); var plant=Surface(.3f,.8f); var cut=Surface(.18f,1.1f);
             var paint=Surface(.05f,1.6f,.35f,rough:1.8f); var glass=Surface(0,.2f,.6f,rough:1); var chrome=Surface(.05f,.6f,.7f,metal:.9f,rough:1.8f);
             var rubber=Surface(.2f,.6f); var canvas=Surface(.14f,1.2f,sheen:.2f); var wool=Surface(.12f,1.4f,sheen:.6f,pattern:5); var iron=Surface(.1f,.8f,.2f,metal:.4f,rough:2.5f);
 
-            Dome("Night");
+            bool dusk=Pick("time")==1,lit=Pick("fire")==0;
+            if (dusk) Vista(2);
+            else Dome("Night");
             float Ground(float x,float z)
             {
                 float r=Mathf.Sqrt(x*x+z*z);
@@ -61,16 +63,20 @@ namespace Kivo.VR
             var pit=new Vector3(-1.9f,floor,2.5f);
             for (int i=0;i<13;i++) { float a=i*Mathf.PI*2/13; Stone(rock,0x7b5747,pit+new Vector3(Mathf.Sin(a)*.6f,.06f,Mathf.Cos(a)*.6f),.27f+.07f*R()); }
             Lathe(rock,0x1d1512,At(pit.x,pit.y,pit.z),24,new Vector2[]{new(.55f,.035f),new(0,.05f)});
-            for (int i=0;i<6;i++) { float a=i*1.05f; var d=new Vector3(Mathf.Cos(a),0,Mathf.Sin(a)); Rod(bark,0x33211a,pit+d*.44f+Vector3.up*.05f,pit-d*.03f+Vector3.up*(.23f+.015f*i),.05f,10); }
-            Put(PrimitiveType.Sphere,Paint(0xff5f1e,true),pit.x,pit.y+.07f,pit.z,.6f,.12f,.6f);
-            Flames(pit+Vector3.up*.05f,.95f,.66f);
-            Firelight(pit+Vector3.up*.95f,6.2f,17);
-            Drift(pit+new Vector3(-.4f,.3f,-.4f),new Vector3(.8f,.45f,.8f),18,.013f,new Color(1.8f,.6f,.13f),new Vector2(0,.24f),.05f,true);
+            for (int i=0;i<6;i++) { float a=i*1.05f; var d=new Vector3(Mathf.Cos(a),0,Mathf.Sin(a)); Log(bark,cut,0x4a3226,0xa67c52,pit+d*.46f+Vector3.up*.06f,pit-d*.03f+Vector3.up*(.23f+.015f*i),.05f,20,14,0,.02f); }
+            if (lit)
+            {
+                Put(PrimitiveType.Sphere,Paint(0xff5f1e,true),pit.x,pit.y+.07f,pit.z,.6f,.12f,.6f);
+                Flames(pit+Vector3.up*.05f,.95f,.66f);
+                Firelight(pit+Vector3.up*.95f,6.2f,17);
+            }
+            Drift(pit+new Vector3(-.4f,.3f,-.4f),new Vector3(.8f,.45f,.8f),18,.013f,new Color(1.8f,.6f,.13f),new Vector2(0,.24f),.05f,true,lit);
 
             // Clear of the largest picture.
             Tent(-7.8f,4.9f); Camper(7.3f,4.1f);
             foreach (var seat in place.Seats) CampChair(At(seat.Eye.x,Ground(seat.Eye.x,seat.Eye.z),seat.Eye.z,-seat.Eye.x*7),bark,canvas,seat.Eye.x==0?0x3f6a62:0xb9813f);
-            Lathe(bark,0x5d3d2a,Matrix4x4.TRS(new Vector3(-3.9f,floor+.2f,2.2f),Quaternion.Euler(0,24,90),Vector3.one),16,new Vector2[]{new(0,-.95f),new(.21f,-.95f),new(.2f,.95f),new(0,.95f)});
+            var lie=Quaternion.Euler(0,24,0)*Vector3.right*.95f; var bench=new Vector3(-3.9f,floor+.2f,2.2f);
+            Log(bark,cut,0x7a553c,0xc49a68,bench-lie,bench+lie,.21f,64,44,2);
             Soft(wool,0x9c3a2e,-3.9f,floor+.41f,2.2f,.5f,.05f,.62f,.02f,24);
             Soft(paint,0xb5402f,1.02f,floor+.18f,.52f,.46f,.32f,.3f,.03f,-12); Soft(paint,0xe4dcc8,1.02f,floor+.36f,.52f,.48f,.06f,.32f,.025f,-12);
             Mug(paint,0x4a7f8a,new Vector3(.93f,floor+.39f,.5f)); Mug(paint,0xe8e0cf,new Vector3(1.08f,floor+.39f,.56f));
@@ -88,7 +94,8 @@ namespace Kivo.VR
                 if (new Vector2(x-7.3f,z-4.1f).magnitude<3.4f || new Vector2(x+7.8f,z-4.9f).magnitude<2.8f) continue;
                 for (int k=0;k<13;k++) { float a=R()*6.3f,h=.2f+.28f*R(); Vector3 foot=new(x,Ground(x,z),z); Rod(plant,Shade(0x7a7a52,.7f+.5f*R()),foot,foot+new Vector3(Mathf.Cos(a)*h*.65f,h,Mathf.Sin(a)*h*.65f),.007f,3); }
             }
-            Bake(.3f,new Vector3(.026f,.032f,.058f),new Vector3(.016f,.010f,.009f),new Vector3(-.42f,.66f,-.40f),new Vector3(.085f,.105f,.165f));
+            if (dusk) Bake(.3f,new Vector3(.060f,.046f,.080f),new Vector3(.034f,.020f,.018f),new Vector3(.94f,.16f,.28f),new Vector3(.40f,.17f,.085f));
+            else Bake(.3f,new Vector3(.026f,.032f,.058f),new Vector3(.016f,.010f,.009f),new Vector3(-.42f,.66f,-.40f),new Vector3(.085f,.105f,.165f));
 
             void Saguaro(float x,float z,float h)
             {
@@ -151,7 +158,6 @@ namespace Kivo.VR
                     w*=1-.13f*Mathf.Clamp01((h-.75f)/.8f);
                     return P((v-.5f)*(4.3f+grow*2),.38f+(h+grow)*Mathf.Lerp(.45f,1,round),w*Mathf.Lerp(.55f,1,round));
                 }
-                bool Door(float u,float v) => u<.2f && v>.42f && v<.66f;
                 // Lower half in teal, upper in cream, leaving the doorway open.
                 void Skin(float u0,float u1,float v0,float v1,int c,int nu,int nv,float grow=0,Batch b=null) =>
                     Sheet(b??paint,nu,nv,(u,v)=>Body(Mathf.Lerp(u0,u1,u),Mathf.Lerp(v0,v1,v),grow),c,core,false);

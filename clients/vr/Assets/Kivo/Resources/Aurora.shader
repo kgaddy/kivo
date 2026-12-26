@@ -1,5 +1,5 @@
 Shader "Kivo/Aurora" {
- 
+ Properties { _Aurora("Strength of the lights",Float)=1 }
  SubShader {
     Tags { "Queue"="Geometry+400" }
     Cull Front ZWrite Off
@@ -43,10 +43,11 @@ Shader "Kivo/Aurora" {
             }
             return sum*north*.42;
         }
+        float _Aurora;
         float3 heaven(float3 d,float pixel) {
             float3 c=lerp(float3(.011,.026,.040),float3(.0016,.0035,.0125),smoothstep(0,.5,d.y));
-            float3 veil=aurora(d);
-            c+=float3(.012,.075,.048)*exp2(-7*d.y)*(.6+.4*d.z);
+            float3 veil=aurora(d)*_Aurora;
+            c+=float3(.012,.075,.048)*exp2(-7*d.y)*(.6+.4*d.z)*lerp(.18,1,_Aurora);
             c+=starfield(d,pixel)*.8*smoothstep(0,.12,d.y)*saturate(1-dot(veil,1)*.8);
             return c+veil;
         }

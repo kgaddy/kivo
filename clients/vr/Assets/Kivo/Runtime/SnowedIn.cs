@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Kivo.VR
@@ -11,7 +12,7 @@ namespace Kivo.VR
             float Wide(float y) => half*(1-(y-floor)/rise);
             var pine=Surface(.22f,1.1f,.05f,pattern:4,rough:3);
             var polished=Surface(.2f,1.2f,.14f,pattern:4,rough:2.4f);
-            var rock=Surface(.45f,1.2f);
+            var rock=Surface(.25f,1.2f); var bark=Surface(.35f,1); var cut=Surface(.12f,1.2f);
             var wool=Surface(.16f,1.5f,sheen:.7f);
             var knit=Surface(.1f,1.4f,sheen:.6f,pattern:5);
             var rug=Surface(.2f,1.3f,sheen:.4f,pattern:2);
@@ -44,7 +45,7 @@ namespace Kivo.VR
                 Slab(range,0x2a2322,x,y+.4f,z,1.5f,1.3f,1.3f); Slab(caps,0xe4ecf6,x,y+1.15f,z,1.8f,.3f,1.6f);
                 Put(PrimitiveType.Cube,Paint(0xffbe6a,true),x,y+.6f,z-.7f,.5f,.36f,.05f);
             }
-            Drift(new Vector3(-16,-5,front+.5f),new Vector3(32,18,20),1500,.055f,new Color(.40f,.45f,.56f),new Vector2(.12f,-.62f),.16f,false);
+            Drift(new Vector3(-16,-5,front+.5f),new Vector3(32,18,20),1500,.055f,new Color(.40f,.45f,.56f),new Vector2(.12f,-.62f),.16f,false,Pick("snow")==0);
 
             // Shell.
             var inside=new Vector3(0,1,1);
@@ -64,7 +65,9 @@ namespace Kivo.VR
             for (int i=0;i<62;i++)
             {
                 float x=-half+(i+.5f)*half*2/62,h=rise*(1-Mathf.Abs(x)/half);
-                Board(pine,Shade(cedar[i%4],.8f+.2f*R()),new Vector3(x-half/62,floor,back),new Vector3(0,h,0),new Vector3(half*2/62,0,0),inside,12);
+                int tone=Shade(cedar[i%4],.8f+.2f*R());
+                void Upright(float from,float to) => Board(pine,tone,new Vector3(x-half/62,floor+from,back),new Vector3(0,to-from,0),new Vector3(half*2/62,0,0),inside,12);
+                if (x>1.55f && x<3.25f) { Upright(0,.95f); Upright(2.15f,h); } else Upright(0,h);
             }
             // Glass gable: slim steel bars and a deep sill with snow against it.
             for (int i=-3;i<=3;i++)
@@ -95,16 +98,13 @@ namespace Kivo.VR
             Candle(table+new Vector3(-.2f,.378f,.2f),.09f);
 
             // Firewood, skis and a lamp by the glass on the right.
-            for (int row=0;row<8;row++)
-                for (int i=0;i<9-row%2;i++)
-                {
-                    var p=new Vector3(4.2f+(i+(row%2)*.5f)*.2f,floor+.12f+row*.172f,5.6f);
-                    float r=.088f+R()*.012f;
-                    var m=Matrix4x4.TRS(p,Quaternion.Euler(-90,0,0),Vector3.one);
-                    Lathe(pine,0x4a3324,m,11,new Vector2[]{new(r,-.25f),new(r,.25f),new(r*.94f,.255f)});
-                    Lathe(polished,Shade(0xc79a66,.85f+.3f*R()),m,11,new Vector2[]{new(r*.94f,.255f),new(0,.256f)});
-                }
-            foreach (float x in new[]{4.02f,6.02f}) Beam(iron,0x151515,new Vector3(x,floor,5.6f),new Vector3(x,floor+1.55f,5.6f),Vector3.forward,.04f,.5f,6);
+            Woodpile(bark,cut,4.05f,6.0f,floor+.09f,floor+1.42f,5.6f);
+            foreach (float z in new[]{5.44f,5.76f})
+            {
+                foreach (float x in new[]{4.02f,6.03f}) Beam(iron,0x1b1b1d,new Vector3(x,floor,z),new Vector3(x,floor+1.5f,z),Vector3.forward,.035f,.035f,6);
+                Beam(iron,0x1b1b1d,new Vector3(4.02f,floor+.07f,z),new Vector3(6.03f,floor+.07f,z),Vector3.up,.035f,.035f,8);
+            }
+            foreach (float x in new[]{4.02f,6.03f}) Beam(iron,0x1b1b1d,new Vector3(x,floor+1.48f,5.44f),new Vector3(x,floor+1.48f,5.76f),Vector3.up,.035f,.035f,3);
             for (int i=0;i<2;i++) Soft(clay,0xb9382c,3.55f+i*.13f,floor+.98f,6.4f,.085f,2.0f,.02f,.009f,0,9,i*3-2);
             var lamp=new Vector3(3.75f,floor,3.55f);
             Rod(iron,0x26211c,lamp,lamp+Vector3.up*1.5f,.013f);
@@ -118,12 +118,14 @@ namespace Kivo.VR
             Boards(pine,cedar,new Vector3(-Wide(loft),loft-.03f,back),new Vector3(Wide(loft)*2,0,0),new Vector3(0,0,-1.6f-back),14,new Vector3(0,-9,0),14);
             Boards(polished,oak,new Vector3(-Wide(loft),loft,back),new Vector3(Wide(loft)*2,0,0),new Vector3(0,0,-1.6f-back),14,new Vector3(0,9,0),14);
             Beam(pine,0x4d3220,new Vector3(-Wide(loft-.1f),loft-.1f,-1.62f),new Vector3(Wide(loft-.1f),loft-.1f,-1.62f),Vector3.up,.18f,.3f,16);
-            Beam(pine,0x5a3a24,new Vector3(-3.7f,loft+.66f,-1.62f),new Vector3(3.7f,loft+.66f,-1.62f),Vector3.up,.07f,.06f,16);
-            for (int i=-9;i<=9;i++) Rod(iron,0x1d1b1a,new Vector3(i*.4f,loft,-1.62f),new Vector3(i*.4f,loft+.64f,-1.62f),.009f,6);
+            Beam(pine,0x5a3a24,new Vector3(-1.7f,loft+.66f,-1.62f),new Vector3(3.7f,loft+.66f,-1.62f),Vector3.up,.07f,.06f,16);
+            for (int i=-4;i<=9;i++) Rod(iron,0x1d1b1a,new Vector3(i*.4f,loft,-1.62f),new Vector3(i*.4f,loft+.64f,-1.62f),.009f,6);
             Soft(wool,0xcfc3ae,0,loft+.2f,-3.1f,2.2f,.32f,1.9f,.12f);
             Soft(knit,0x35566b,0,loft+.33f,-2.7f,2.26f,.16f,1.15f,.07f);
             Bulbs(iron,new Vector3(-2.7f,4.75f,-1.4f),new Vector3(2.7f,4.75f,-1.4f),.3f,14,.036f,.035f,2.6f);
             foreach (int s in new[]{-1,1}) Beam(pine,0x4d3220,new Vector3(s*2.9f,floor,-1.62f),new Vector3(s*2.9f,loft-.2f,-1.62f),Vector3.forward,.2f,.2f,10);
+
+            Entrance(pine,polished,wool,knit,iron,clay,floor,back,loft);
 
             Bake(.24f,new Vector3(.034f,.036f,.052f),new Vector3(.046f,.030f,.020f),new Vector3(.44f,.62f,.78f),new Vector3(.17f,.22f,.36f));
 
@@ -140,29 +142,36 @@ namespace Kivo.VR
                 var m=At(p.x,p.y,p.z,yaw);
                 Vector3 P(float x,float y,float z) => m.MultiplyPoint3x4(new Vector3(x,y,z));
                 Matrix4x4 M(float x,float y,float z,float turn=0) => m*Matrix4x4.TRS(new Vector3(x,y,z),Quaternion.Euler(0,turn,0),Vector3.one);
-                Slab(rock,0x2b2826,M(-.86f,.75f,0),new Vector3(.52f,1.5f,.8f)); Slab(rock,0x2b2826,M(.86f,.75f,0),new Vector3(.52f,1.5f,.8f));
-                Slab(rock,0x2b2826,M(0,1.3f,0),new Vector3(1.6f,.5f,.8f)); Slab(rock,0x1c1917,M(0,.6f,-.42f),new Vector3(1.6f,1.3f,.1f));
-                Slab(rock,0x2b2826,M(0,5,-.05f),new Vector3(1.3f,7,.62f));
-                int[] tones={0x6b645c,0x7d746a,0x5a5652,0x8a7c6c,0x6e5f54,0x4f4d4c};
-                for (float y=.02f;y<8.4f;)
+                // Mortar core, then stone laid over every face that shows.
+                const int mortar=0x4d4740; const float wide=1.16f,breast=.8f,deep_=.4f;
+                foreach (int s in new[]{-1,1}) Slab(rock,mortar,M(s*.88f,.75f,0),new Vector3(.56f,1.5f,deep_*2));
+                Slab(rock,mortar,M(0,1.26f,0),new Vector3(1.3f,.5f,deep_*2)); Slab(rock,0x1c1917,M(0,.6f,-.41f),new Vector3(1.3f,1.3f,.06f));
+                Slab(rock,mortar,M(0,3.5f,-.05f),new Vector3(breast*2,4.2f,.62f)); Slab(rock,mortar,M(0,1.5f,0),new Vector3(wide*2,.04f,deep_*2));
+                int[] tones={0x857a6e,0x978a7a,0x6f6a66,0xa08d76,0x86705f,0x67625f,0x7b7f80};
+                var face=m*Matrix4x4.Translate(new Vector3(0,0,deep_));
+                Masonry(rock,face,new Rect(-wide,.17f,.56f,.84f),.25f,tones); Masonry(rock,face,new Rect(.6f,.17f,.56f,.84f),.25f,tones);
+                Masonry(rock,face,new Rect(-wide,1.01f,.32f,.32f),.26f,tones); Masonry(rock,face,new Rect(.84f,1.01f,.32f,.32f),.26f,tones);
+                // One long stone carries the opening, blackened underneath by years of smoke.
+                int lintel=rock.At.Count;
+                Block(rock,face,new List<Vector2>{new(-.83f,1.02f),new(.83f,1.02f),new(.82f,1.31f),new(-.8f,1.32f)},.085f,0x93877a,.013f);
+                Settle(rock,lintel,0x1a1512,Vector3.down,.1f,.7f);
+                Masonry(rock,m*Matrix4x4.Translate(new Vector3(0,0,.26f)),new Rect(-breast,1.52f,breast*2,3.4f),.27f,tones);
+                foreach (int s in new[]{-1,1})
                 {
-                    float h=.17f+.12f*R(),wide=y<1.5f?1.16f:.72f+.44f*Mathf.Clamp01((2.1f-y)/.6f),z=y<1.5f?.4f:.27f;
-                    for (float x=-wide;x<wide-.05f;)
-                    {
-                        float w=Mathf.Min(.2f+.3f*R(),wide-x);
-                        if (wide-x-w<.1f) w=wide-x;
-                        float c=x+w/2;
-                        if (y>1.0f || y+h<.12f || Mathf.Abs(c)>.56f+w*.28f)
-                            Soft(rock,tones[random.Next(6)],M(c,y+h/2,z-.05f+R()*.05f),new Vector3(w-.018f,h-.018f,.24f),.05f,y<2.6f);
-                        x+=w;
-                    }
-                    foreach (int s in new[]{-1,1})
-                        for (int k=0;k<2;k++)
-                            Soft(rock,tones[random.Next(6)],M(s*(wide-.06f),y+h/2,(k-.5f)*.4f-.06f),new Vector3(.2f,h-.018f,.38f),.05f,false);
-                    y+=h;
+                    var turn=Quaternion.Euler(0,s*90,0);
+                    Masonry(rock,m*Matrix4x4.TRS(new Vector3(s*wide,0,0),turn,Vector3.one),new Rect(-deep_,.0f,deep_*2,1.5f),.26f,tones);
+                    Masonry(rock,m*Matrix4x4.TRS(new Vector3(s*breast,0,0),turn,Vector3.one),new Rect(s>0?-.26f:-.36f,1.52f,.62f,3.4f),.26f,tones);
+                    Brickwork(rock,m*Matrix4x4.TRS(new Vector3(s*.6f,0,0),Quaternion.Euler(0,-s*90,0),Vector3.one),new Rect(s>0?-.38f:-.4f,.17f,.78f,.84f),0x4a352c);
                 }
-                Soft(rock,0x57524d,M(0,.06f,.86f),new Vector3(2.7f,.2f,1.0f),.05f,true);
-                Beam(polished,0x6d4529,P(-1.36f,1.42f,.5f),P(1.36f,1.42f,.5f),Vector3.up,.36f,.18f,10);
+                Brickwork(rock,m*Matrix4x4.Translate(new Vector3(0,0,-.37f)),new Rect(-.6f,.17f,1.2f,.84f),0x4a352c);
+                Slab(rock,0x241d1a,M(0,.085f,0),new Vector3(1.24f,.17f,.8f));
+                // Raised hearth of broad flags.
+                Slab(rock,mortar,M(0,.07f,.88f),new Vector3(2.66f,.14f,.94f));
+                Masonry(rock,m*Matrix4x4.TRS(new Vector3(0,.13f,.88f),Quaternion.Euler(-90,0,0),Vector3.one),new Rect(-1.34f,-.48f,2.68f,.96f),.46f,tones,.014f,.035f,1.1f);
+                Masonry(rock,m*Matrix4x4.Translate(new Vector3(0,0,1.34f)),new Rect(-1.33f,0,2.66f,.14f),.34f,tones,.014f,.03f,1.2f);
+                foreach (int s in new[]{-1,1}) Masonry(rock,m*Matrix4x4.TRS(new Vector3(s*1.32f,0,.88f),Quaternion.Euler(0,s*90,0),Vector3.one),new Rect(-.47f,0,.94f,.14f),.34f,tones,.014f,.03f,1.2f);
+                foreach (int s in new[]{-1,1}) Hewn(pine,0x5a3a24,P(s*.98f,1.18f,.46f),P(s*.98f,1.34f,.6f),m.MultiplyVector(Vector3.forward),.13f,.16f,8);
+                Hewn(polished,0x7a5032,P(-1.36f,1.42f,.52f),P(1.36f,1.42f,.52f),Vector3.up,.34f,.17f,44);
                 foreach (float x in new[]{-1.02f,-.86f,.95f}) Candle(P(x,1.51f,.5f),.12f+.07f*Mathf.Abs(x*7%1));
                 Lathe(clay,0x4f6f72,M(.62f,1.51f,.48f),22,new Vector2[]{new(.06f,0),new(.1f,.1f),new(.07f,.22f),new(.035f,.27f),new(.045f,.31f)});
                 Slab(polished,0x3a2a1e,m*Matrix4x4.TRS(new Vector3(-.1f,1.78f,.36f),Quaternion.Euler(-6,0,0),Vector3.one),new Vector3(.66f,.5f,.03f));
@@ -170,15 +179,20 @@ namespace Kivo.VR
                 // Logs on a grate.
                 for (int i=0;i<5;i++)
                 {
-                    float x=(i%3-1)*.05f,y=.24f+(i/3)*.13f,z=.02f+(i%3)*.12f-(i/3)*-.05f;
-                    Rod(pine,0x2a1a12,P(-.4f+x,y,z),P(.4f+x,y+(i%2==0?.05f:-.03f),z+.04f),.062f,10);
+                    float x=(i%3-1)*.05f,y=.255f+(i/3)*.13f,z=.0f+(i%3)*.135f+(i/3)*.06f; int first=bark.At.Count;
+                    Log(bark,cut,0x5a3f2e,0xa87e54,P(-.4f+x,y,z),P(.4f+x,y+(i%2==0?.05f:-.02f),z+.04f),.058f+.014f*R(),22,18,i%2,.02f);
+                    Settle(bark,first,0x120c0a,Vector3.down,-.2f,.8f);
                 }
                 foreach (float x in new[]{-.3f,.3f}) Rod(iron,0x101010,P(x,.17f,-.1f),P(x,.17f,.45f),.014f);
-                Put(PrimitiveType.Sphere,Paint(0xff6a24,true),P(0,.2f,.12f).x,P(0,.2f,.12f).y,P(0,.2f,.12f).z,.62f,.06f,.24f,0,0,yaw);
-                Flames(P(0,.2f,.1f),1.0f,.82f);
-                Firelight(P(0,.62f,.72f),4.6f,11);
-                Firelight(P(0,.45f,.12f),.5f,1.5f);
-                Drift(P(0,.3f,.1f)-new Vector3(.3f,0,.2f),new Vector3(.6f,.9f,.4f),26,.012f,new Color(1.6f,.55f,.12f),new Vector2(0,.5f),.02f,true);
+                bool lit=Pick("fire")==0;
+                if (lit)
+                {
+                    Put(PrimitiveType.Sphere,Paint(0xff6a24,true),P(0,.2f,.12f).x,P(0,.2f,.12f).y,P(0,.2f,.12f).z,.62f,.06f,.24f,0,0,yaw);
+                    Flames(P(0,.2f,.1f),1.0f,.82f);
+                    Firelight(P(0,.62f,.72f),4.6f,11);
+                    Firelight(P(0,.45f,.12f),.5f,1.5f);
+                }
+                Drift(P(0,.3f,.1f)-new Vector3(.3f,0,.2f),new Vector3(.6f,.9f,.4f),26,.012f,new Color(1.6f,.55f,.12f),new Vector2(0,.5f),.02f,true,lit);
             }
         }
     }

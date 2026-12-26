@@ -12,6 +12,19 @@ using Newtonsoft.Json.Linq;
 
 namespace Kivo.VR
 {
+    // An answer other than success, with the server's code for it.
+    internal sealed class KivoProblem : HttpRequestException
+    {
+        public readonly int Status;
+        public readonly string Code, Detail;
+        public KivoProblem(int status, string code, string detail) : base("Kivo answered "+status)
+        {
+            Status = status;
+            Code = code;
+            Detail = detail;
+        }
+    }
+
     // Server URLs in play responses are relative to the API root. Only API
     // requests carry the session credential, never the decoder or a redirect.
     internal sealed class KivoApi : IDisposable
@@ -27,6 +40,7 @@ namespace Kivo.VR
         static readonly string[] Video = { "h264", "hevc", "av1", "vp9", "mpeg2video" };
         static readonly string[] Audio = { "aac", "ac3", "eac3", "mp3", "opus", "flac", "dts" };
 #endif
+        public static string Version = "0";
         readonly HttpClient http;
         readonly Uri root;
         public string Token { get; private set; }
@@ -43,7 +57,7 @@ namespace Kivo.VR
                 { Timeout = TimeSpan.FromSeconds(45) };
             http.DefaultRequestHeaders.Add("Kivo-App", "kivo-vr");
             http.DefaultRequestHeaders.Add("Kivo-Platform", Platform);
-            http.DefaultRequestHeaders.Add("Kivo-App-Version", "0.1.7");
+            http.DefaultRequestHeaders.Add("Kivo-App-Version", Version);
             Token = token;
         }
 
@@ -138,12 +152,17 @@ namespace Kivo.VR
         {
             using var response = await Exchange(method, path, body, cancel);
             if (response.StatusCode == HttpStatusCode.Unauthorized) throw new UnauthorizedAccessException();
-            response.EnsureSuccessStatusCode();
-            return await response.Content.ReadAsByteArrayAsync();
+            var bytes = await response.Content.ReadAsByteArrayAsync();
+            if (response.IsSuccessStatusCode) return bytes;
+            JObject problem = null;
+            try { problem = JObject.Parse(Encoding.UTF8.GetString(bytes)); } catch (JsonException) { }
+            throw new KivoProblem((int)response.StatusCode, (string)problem?["code"], (string)problem?["message"]);
         }
 
         public Task<byte[]> Artwork(string id, CancellationToken cancel, int width=480) =>
             Request("GET", $"images/{Uri.EscapeDataString(id)}?width={width}", null, cancel);
+
+        public Task<byte[]> Bytes(string path, CancellationToken cancel) => Request("GET", path, null, cancel);
 
         public async Task<JObject> Send(string method, string path, object body = null, CancellationToken cancel = default)
         {
@@ -151,9 +170,10 @@ namespace Kivo.VR
             return bytes.Length == 0 ? new JObject() : JObject.Parse(Encoding.UTF8.GetString(bytes));
         }
 
-        public Task<JObject> Start(Selection selection) => Send("POST", "plays", new
+        public Task<JObject> Start(Selection selection, string saveForSeries = null) => Send("POST", "plays", new
         {
             selection.workId, selection.positionMs, selection.versionId, selection.audioTrackId, selection.subtitleTrackId,
+            saveForSeries = saveForSeries == null ? null : new[] { saveForSeries },
             capabilities = new
             {
                 file = new { containers = Containers },

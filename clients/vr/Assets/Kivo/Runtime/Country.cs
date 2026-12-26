@@ -119,7 +119,7 @@ namespace Kivo.VR
         }
 
         // Snow, or sparks climbing from a fire.
-        void Drift(Vector3 low,Vector3 span,int count,float size,Color colour,Vector2 wind,float sway,bool spark)
+        void Drift(Vector3 low,Vector3 span,int count,float size,Color colour,Vector2 wind,float sway,bool spark,bool show=true)
         {
             var at=new Vector3[count*4]; var uv=new Vector2[count*4]; var tint=new Color[count*4]; var faces=new int[count*6];
             for (int i=0;i<count;i++)
@@ -129,6 +129,8 @@ namespace Kivo.VR
                 int[] quad={0,1,2,0,2,3};
                 for (int k=0;k<6;k++) faces[i*6+k]=i*4+quad[k];
             }
+            // The numbers above are drawn either way, so everything placed later stays put.
+            if (!show) return;
             var mesh=Own(new Mesh{indexFormat=UnityEngine.Rendering.IndexFormat.UInt32,vertices=at,uv=uv,colors=tint,triangles=faces});
             mesh.bounds=new Bounds(low+span/2,span+Vector3.one);
             var m=Own(new Material(Resources.Load<Shader>("Drift")){color=colour});
@@ -185,8 +187,8 @@ namespace Kivo.VR
         void Mug(Batch b,int rgb,Vector3 p,float size=1) =>
             Lathe(b,rgb,Matrix4x4.TRS(p,Quaternion.identity,Vector3.one*size),16,
                 new Vector2[]{new(.034f,0),new(.041f,.012f),new(.041f,.094f),new(.036f,.095f),new(.034f,.07f),new(0,.069f)});
-        void Stone(Batch b,int rgb,Vector3 p,float size,float flat=.62f) =>
-            Soft(b,Shade(rgb,.75f+.5f*R()),Matrix4x4.TRS(p,Quaternion.Euler(R()*24-12,R()*360,R()*24-12),Vector3.one),
-                new Vector3(size,size*flat,size*(.72f+.3f*R())),size*.27f,true);
+        void Stone(Batch b,int rgb,Vector3 p,float size,float flat=.68f,int level=3) =>
+            Boulder(b,Shade(rgb,.75f+.5f*R()),Matrix4x4.TRS(p,Quaternion.Euler(R()*24-12,R()*360,R()*24-12),Vector3.one),
+                new Vector3(size*1.1f,size*flat,size*(.74f+.3f*R())),size>.24f?level:2,random.Next());
     }
 }

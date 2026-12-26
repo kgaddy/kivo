@@ -13,6 +13,7 @@ namespace Kivo.VR
     {
         readonly Dictionary<string,Texture2D> artwork=new();
         readonly Dictionary<string,Task<Texture2D>> requests=new();
+        readonly Dictionary<string,Func<bool>> wanted=new();
         readonly LinkedList<string> recent=new();
         readonly SemaphoreSlim slots=new(4);
         CancellationTokenSource artSession=new();
@@ -26,13 +27,8 @@ namespace Kivo.VR
             foreach(var value in artwork.Values) Destroy(value);
             artwork.Clear();
             requests.Clear();
+            wanted.Clear();
             recent.Clear();
-        }
-
-        void Poster(JToken work,int x,int y,int w,int h)
-        {
-            var placeholder=panel.Label(Title(work),x,y,w,h,34,Panel.Muted,TextAnchor.MiddleCenter);
-            Fill(panel.Art(x,y,w,h),placeholder,work,()=>true);
         }
 
         async void Fill(RawImage view,Text fallback,JToken work,Func<bool> current,bool landscape=false,bool large=false)
@@ -49,6 +45,7 @@ namespace Kivo.VR
             {
                 if (!artwork.TryGetValue(id,out var texture))
                 {
+                    wanted[id]=()=>!cancel.IsCancellationRequested && view && current();
                     if (!requests.TryGetValue(id,out var request))
                         requests[id]=request=LoadCover(id,source,large,artSession.Token);
                     texture=await request;
@@ -79,6 +76,8 @@ namespace Kivo.VR
             await slots.WaitAsync(cancel);
             try
             {
+                // Scrolled past while it waited its turn.
+                if (!wanted[id]()) throw new OperationCanceledException();
                 var bytes=await api.Artwork(source,cancel,large?1440:480);
                 int width=0,height=0;
                 var pixels=await Task.Run(()=>
@@ -108,7 +107,7 @@ namespace Kivo.VR
             finally
             {
                 slots.Release();
-                if (!cancel.IsCancellationRequested) requests.Remove(id);
+                if (!cancel.IsCancellationRequested) { requests.Remove(id); wanted.Remove(id); }
             }
         }
     }

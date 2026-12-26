@@ -9,8 +9,9 @@ namespace Kivo.VR
     // one thing worth finding when you look away from it.
     internal sealed partial class Rooms
     {
-        void Vista(float kind,float water=-1.6f) =>
-            Dome("Vista",m=>{ m.SetFloat("_Kind",kind); m.SetFloat("_Water",water); });
+        void Vista(float kind,float water=-1.6f,float aurora=0) =>
+            Dome("Vista",m=>{ m.SetFloat("_Kind",kind); m.SetFloat("_Water",water); m.SetFloat("_Aurora",aurora); });
+        float Curtains => Pick("aurora") switch { 1=>.32f,2=>0,_=>1 };
 
         // Snow outside the apartment's glass, which now runs on behind the hearth.
         void Snowfall()
@@ -19,8 +20,9 @@ namespace Kivo.VR
             Pad(0xb9c6d8,new Vector3(-7.72f,-1.17f,.45f),new Vector3(1.86f,.26f,10.1f),.12f);
             Pad(0xb9c6d8,new Vector3(0,-1.17f,-5.5f),new Vector3(17,.26f,1.9f),.12f);
             var flake=new Color(.34f,.39f,.47f);
-            Drift(new Vector3(-15,-2.4f,-7),new Vector3(7.6f,7.4f,16),1100,.034f,flake,new Vector2(.05f,-.36f),.10f,false);
-            Drift(new Vector3(-9,-2.4f,-13),new Vector3(17,7.4f,6.6f),760,.034f,flake,new Vector2(.05f,-.36f),.10f,false);
+            bool falling=Pick("snow")==0;
+            Drift(new Vector3(-15,-2.4f,-7),new Vector3(7.6f,7.4f,16),1100,.034f,flake,new Vector2(.05f,-.36f),.10f,false,falling);
+            Drift(new Vector3(-9,-2.4f,-13),new Vector3(17,7.4f,6.6f),760,.034f,flake,new Vector2(.05f,-.36f),.10f,false,falling);
         }
 
         // Your planet with rings, and one small moon. The planet's night side faces the picture.
@@ -51,7 +53,7 @@ namespace Kivo.VR
         void StillLake()
         {
             const float floor=-1.2f,water=-1.62f;
-            Vista(1,water);
+            Vista(1,water,Curtains);
             var mirror=Own(new Material(Resources.Load<Shader>("Water")));
             mirror.SetFloat("_Blur",2.6f);
             var lake=Dynamic(PrimitiveType.Quad,mirror);
@@ -94,7 +96,9 @@ namespace Kivo.VR
 
         void Dunes()
         {
-            Vista(2);
+            bool night=Pick("time")==1;
+            if (night) Dome("Night");
+            else Vista(2);
             Globe(100,19,1.7f,0,0,new Color(.62f,.56f,.50f),new Color(.95f,.88f,.78f),new Vector3(-.62f,-.42f,-.52f),true);
             float Height(float x,float z)
             {
@@ -117,6 +121,11 @@ namespace Kivo.VR
                 m.SetVector("_Fill",new Vector4(.030f,.022f,.062f));
                 m.SetVector("_Haze",new Vector4(.070f,.034f,.050f,.0075f));
                 m.SetFloat("_Sand",1);
+                if (!night) return;
+                m.SetVector("_Sun",new Vector4(.25f,.33f,.52f));
+                m.SetVector("_Sky",new Vector4(.020f,.027f,.050f));
+                m.SetVector("_Fill",new Vector4(.012f,.016f,.034f));
+                m.SetVector("_Haze",new Vector4(.012f,.016f,.032f,.0075f));
             });
         }
 

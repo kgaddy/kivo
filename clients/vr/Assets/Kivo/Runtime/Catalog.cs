@@ -18,9 +18,13 @@ namespace Kivo.VR
             public readonly string Name;
             public readonly Dictionary<int,JToken> Items=new();
             public int Total, First, Selected;
-            public string Filter;
-            public Action Choose;
+            public static readonly string[] Orders={ "Title A–Z","Recently added","Top rated" };
+            public int Order;
+            public Action<int> Reorder; // Absent where the order is fixed.
+            public JArray Letters; // Where each letter starts, when sorted by title.
             public Func<int,CancellationToken,Task<JObject>> Fetch;
+            public bool Search; // Named by what was searched for.
+            public int Read; // The count of changes when it was last read.
 
             public Catalog(string name,IEnumerable<JToken> works)
             {
@@ -33,7 +37,7 @@ namespace Kivo.VR
         sealed class Card
         {
             public Image Border, Bar, Track, Watched;
-            public RawImage Cover;
+            public RawImage Cover, Check;
             public Text Title, Year, Placeholder;
             public JToken Work;
         }
@@ -43,16 +47,21 @@ namespace Kivo.VR
             Begin(()=>ShowGrid(shelf));
             var cancel=page.Token;
             Rail();
-            if (section=="Search")
+            int left=Top(shelf.Search?null:shelf.Name,shelf.Reorder!=null?830:1100);
+            if (shelf.Search)
             {
-                panel.Label("Search",38,18,198,80,42,bold:true);
-                panel.Area(232,21,926,74,Hex(0x191c23),_=>Back());
-                panel.Label(shelf.Name,253,21,884,74,33,Muted);
+                panel.Area(left,24,1396-left,72,Hex(0x191c23),_=>Back());
+                Icon("Search",left+18,43,34,Muted);
+                panel.Label(shelf.Name,left+68,24,1310-left,72,36);
             }
-            else panel.Label(shelf.Name,38,18,770,80,46,bold:true);
-            if (history.Count>0) panel.Button("Back",1186,21,214,Back,false,72);
-            var counter=panel.Label("",38,83,630,38,24,Muted);
-            if (shelf.Choose!=null) panel.Button(shelf.Filter,828,21,330,shelf.Choose,false,72);
+            var counter=panel.Label("",shelf.Search?38:left,88,630,34,24,Muted);
+            if (shelf.Reorder!=null)
+            {
+                panel.Area(1070,24,338,72,Tile,_=>Menu(1070,104,338,Catalog.Orders.Select((name,i)=>(name,i==shelf.Order,(Action)(()=>shelf.Reorder(i)))).ToArray()));
+                Icon("Sort",1088,43,34,Color.white);
+                panel.Label(Catalog.Orders[shelf.Order],1134,26,216,68,29,bold:true);
+                Icon("Down",1360,47,28,Muted);
+            }
             var hint=panel.Label("",38,803,1360,49,27,Muted,TextAnchor.MiddleCenter);
             var cards=new Card[Visible];
             for (int i=0;i<Visible;i++)
@@ -82,11 +91,12 @@ namespace Kivo.VR
                 c.Cover=panel.Art(x+4,y+4,171,245);
                 c.Track=panel.Box(x+4,y+241,171,8,Ink);
                 c.Bar=panel.Box(x+4,y+241,171,8,Accent);
-                c.Watched=panel.Box(x+143,y+12,22,22,Accent);
+                c.Watched=panel.Box(x+134,y+11,34,34,Accent);
+                c.Check=Icon("Check",x+139,y+16,24,Ink);
                 c.Title=panel.Label("",x+5,y+253,169,38,25,null,TextAnchor.MiddleLeft,true);
                 c.Year=panel.Label("",x+5,y+287,169,34,23,Muted);
                 c.Title.resizeTextMinSize=19;
-                foreach(var child in new Graphic[]{fallback,c.Placeholder,c.Cover,c.Track,c.Bar,c.Watched,c.Title,c.Year})
+                foreach(var child in new Graphic[]{fallback,c.Placeholder,c.Cover,c.Track,c.Bar,c.Watched,c.Check,c.Title,c.Year})
                     child.rectTransform.SetParent(c.Border.rectTransform,true);
                 c.Border.gameObject.SetActive(false);
             }
@@ -94,12 +104,13 @@ namespace Kivo.VR
             Image rail=null;
             var thumb=panel.Box(1379,127,19,660,Accent);
             var loading=new HashSet<int>();
-            void Paint()
+            // While the bar is dragged only the places move. Covers load once it stops.
+            void Paint(bool passing=false)
             {
                 int start=shelf.First*Columns;
                 int end=Math.Min(shelf.Total,start+Visible);
                 counter.text=shelf.Total==0?"":$"{start+1} – {end}   /   {shelf.Total:N0}";
-                hint.text=temporaryLogin ? "Secure storage unavailable. This sign-in lasts until you quit." : shelf.Total==0 ? "No videos here" : shelf.LastRow>0 ? "Scroll with the right stick    ·    Point at the bar to jump" : "";
+                hint.text=temporaryLogin ? "Secure storage unavailable. This sign-in lasts until you quit." : shelf.Total==0 ? "No videos here" : shelf.LastRow>0 && PlayerPrefs.GetInt("hint.scroll",0)==0 ? "Scroll with the right stick, or drag the bar" : "";
                 bool scrollable=shelf.LastRow>0;
                 rail.enabled=thumb.enabled=scrollable;
                 float length=Mathf.Max(44,660f*Visible/Math.Max(Visible,shelf.Total));
@@ -125,10 +136,10 @@ namespace Kivo.VR
                     long total=(long?)work?["durationMs"]??0;
                     c.Track.enabled=c.Bar.enabled=at>0 && total>0;
                     c.Bar.rectTransform.sizeDelta=new Vector2(171*Mathf.Clamp01((float)at/Math.Max(1,total)),8);
-                    c.Watched.enabled=(bool?)work?["userState"]?["played"]==true;
-                    if (work!=null) Fill(c.Cover,c.Placeholder,work,()=>c.Work==work);
+                    c.Check.enabled=c.Watched.enabled=(bool?)work?["userState"]?["played"]==true;
+                    if (work!=null && !passing) Fill(c.Cover,c.Placeholder,work,()=>c.Work==work);
                 }
-                if (shelf.Fetch==null) return;
+                if (shelf.Fetch==null || passing) return;
                 for(int n=start/Batch*Batch;n<end+Columns*2 && n<shelf.Total;n+=Batch)
                     if (!shelf.Items.ContainsKey(n) && loading.Add(n)) _=Fetch(n);
             }
@@ -140,7 +151,11 @@ namespace Kivo.VR
                     var data=await shelf.Fetch(offset,cancel);
                     if (cancel.IsCancellationRequested) return;
                     var items=(JArray)data["items"];
-                    if (offset==0) shelf.Total=(int?)data["total"]??items.Count;
+                    if (offset==0)
+                    {
+                        shelf.Total=(int?)data["total"]??items.Count;
+                        shelf.Letters=data["letters"] as JArray;
+                    }
                     int i=offset;
                     foreach (var work in items) shelf.Items[i++]=work;
                     if (items.Count<Batch) shelf.Total=Math.Min(i,shelf.Total);
@@ -151,15 +166,32 @@ namespace Kivo.VR
                 catch { if (!cancel.IsCancellationRequested) Message("Couldn’t load this library.",()=>ShowGrid(shelf)); }
                 finally { loading.Remove(offset); }
             }
-            void MoveTo(int row)
+            void MoveTo(int row,bool passing=false)
             {
                 int target=Mathf.Clamp(row,0,shelf.LastRow);
                 if (target==shelf.First) return;
                 shelf.First=target;
-                Paint();
+                PlayerPrefs.SetInt("hint.scroll",1);
+                Paint(passing);
             }
-            rail=panel.Area(1369,127,39,660,Tile,f=>MoveTo(Mathf.RoundToInt(shelf.LastRow*f)),vertical:true);
+            GameObject sign=null;
+            Text letter=null;
+            rail=panel.Area(1369,127,39,660,Tile,null,vertical:true,drag:(f,done)=>
+            {
+                MoveTo(Mathf.RoundToInt(shelf.LastRow*f),true);
+                string at=(string)shelf.Letters?.LastOrDefault(l=>(int)l["offset"]<=shelf.First*Columns)?["letter"];
+                sign.SetActive(!done && at!=null);
+                letter.text=at??"";
+                ((RectTransform)sign.transform).anchoredPosition=new Vector2(0,-Mathf.Clamp(660*f-65,0,530));
+                if (done) Paint();
+            });
             thumb.transform.SetAsLastSibling();
+            sign=panel.Layer(()=>
+            {
+                panel.Box(1218,127,130,130,Accent);
+                letter=panel.Label("",1218,127,130,130,84,Ink,TextAnchor.MiddleCenter,true);
+            });
+            sign.SetActive(false);
             resetHover=()=>
             {
                 foreach (var c in cards) { c.Title.color=Color.white; c.Year.color=Muted; }
@@ -167,13 +199,25 @@ namespace Kivo.VR
             scroll=amount=>MoveTo(shelf.First+amount);
             prev=()=>scroll(-Rows);
             next=()=>scroll(Rows);
+            bool old=shelf.Read!=changes;
+            shelf.Read=changes;
             if (shelf.Fetch!=null && shelf.Total==0)
             {
                 hint.text="Loading library…";
                 loading.Add(0);
                 _=Fetch(0);
             }
-            else Paint();
+            else
+            {
+                Paint();
+                if (shelf.Fetch!=null && old)
+                {
+                    // Something was watched or saved since. Read what shows again and forget the rest.
+                    int from=shelf.First*Columns/Batch*Batch,to=shelf.First*Columns+Visible;
+                    foreach (int key in shelf.Items.Keys.Where(k=>k<from || k>=to).ToList()) shelf.Items.Remove(key);
+                    for (int n=from;n<to && n<shelf.Total;n+=Batch) if (loading.Add(n)) _=Fetch(n);
+                }
+            }
             panel.Prefer(cards[shelf.Selected].Border);
         }
 

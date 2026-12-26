@@ -28,7 +28,9 @@ namespace Kivo.VR
         Action<int> scroll;
         public bool Browsing => scroll != null;
         Action redraw, prev, next;
-        bool centered;
+        int centerAfter=15; // The frame after which to take the viewer's pose as straight ahead.
+        readonly List<XRInputSubsystem> tracking=new();
+        int changes; // Counts what may have changed on the server, so older pages know to read again.
         float yaw, pitch;
         string server, username = "", password = "", query = "";
         string editField;
@@ -42,6 +44,7 @@ namespace Kivo.VR
         void Awake()
         {
             Application.runInBackground = true;
+            KivoApi.Version = Application.version;
             head = new GameObject("Eyes").AddComponent<Camera>();
             head.tag = "MainCamera";
             head.nearClipPlane = .03f;
@@ -72,8 +75,13 @@ namespace Kivo.VR
             LoadRoom();
             room.Sit(SeatIndex);
             if (Keyboard.current != null) Keyboard.current.onTextInput += Type;
+            SubsystemManager.GetSubsystems(tracking);
+            foreach (var input in tracking) input.trackingOriginUpdated += Recentered;
             StartSession();
         }
+
+        // The headset's own recenter moves its origin. Take the new pose once it arrives.
+        void Recentered(XRInputSubsystem _) => centerAfter = Math.Max(15,Time.frameCount+1);
 
         public void Center()
         {
@@ -87,10 +95,10 @@ namespace Kivo.VR
 
         void Update()
         {
-            if (!centered && (!XRSettings.enabled || Time.frameCount > 15))
+            if (!XRSettings.enabled ? centerAfter == 15 : Time.frameCount > centerAfter)
             {
                 Center();
-                centered = true;
+                centerAfter = int.MaxValue;
             }
             player?.Tick();
             UpdateTransport();
@@ -102,6 +110,9 @@ namespace Kivo.VR
             right.Tick(this,panel);
             HeadPointer();
             var kb = Keyboard.current;
+            var pad = Gamepad.current;
+            if (left.Used || right.Used || kb?.anyKey.wasPressedThisFrame == true ||
+                pad?.buttonSouth.wasPressedThisFrame == true || pad?.buttonEast.wasPressedThisFrame == true) upNext.SomeoneIsHere();
             if (kb != null)
             {
                 if (kb.escapeKey.wasPressedThisFrame) Back();
@@ -132,14 +143,15 @@ namespace Kivo.VR
                 head.transform.rotation = Quaternion.Euler(pitch,yaw,0);
             }
             bool click = mouse.leftButton.wasPressedThisFrame;
-            if (!panel.Point(head.ScreenPointToRay(mouse.position.ReadValue()),click,out _) && click) TogglePanel();
+            if (!panel.Point(head.ScreenPointToRay(mouse.position.ReadValue()),click,mouse.leftButton.isPressed,mouse,out _) && click) TogglePanel();
         }
 
-        public bool OnTransport => transport;
+        // Up next takes the stick and A while it shows without the controls.
+        public bool OnTransport => transport && !finished && sheet==null && (Controls || !Offered);
         public void Navigate(Vector2 v)
         {
             var dir=Mathf.Abs(v.x)>Mathf.Abs(v.y)?new Vector2(Mathf.Sign(v.x),0):new Vector2(0,-Mathf.Sign(v.y));
-            panel.Navigate(dir,false);
+            if (!panel.Navigate(dir,false) && dir.y!=0) scroll?.Invoke(dir.y>0?1:-1);
         }
 
         void HeadPointer()
@@ -149,6 +161,7 @@ namespace Kivo.VR
             bool primary = left.Primary || right.Primary || pad?.buttonSouth.wasPressedThisFrame == true;
             bool select = fallback && (left.Click || right.Click ||
                 pad?.leftTrigger.wasPressedThisFrame == true || pad?.rightTrigger.wasPressedThisFrame == true);
+            if (!fallback) panel.Release(headPointer);
             headPointer.gameObject.SetActive(fallback && panel.Visible && !panel.Navigating);
             if (panel.Visible && pad!=null)
             {
@@ -169,14 +182,14 @@ namespace Kivo.VR
             if (fallback && panel.Visible)
             {
                 var look = new Ray(head.transform.position,head.transform.forward);
-                bool hit = panel.Point(look,select || primary,out var end);
+                bool hit = panel.Point(look,select || primary,left.Down || right.Down || pad?.buttonSouth.isPressed==true ||
+                    pad?.leftTrigger.isPressed==true || pad?.rightTrigger.isPressed==true,headPointer,out var end);
                 headPointer.position = end;
                 headPointer.localScale = Vector3.one * (hit ? .024f : .012f);
                 if (hit) return;
             }
             if (select || (primary && preview)) TogglePanel();
-            else if (primary && panel.Visible && !transport) panel.Navigate(Vector2.zero,true);
-            else if (primary) TogglePlay();
+            else if (primary && !(panel.Visible && !OnTransport && panel.Navigate(Vector2.zero,true))) TogglePlay();
         }
 
         void OnApplicationFocus(bool focus) { if (!focus && XRSettings.enabled) player?.Pause(true); }
@@ -184,6 +197,7 @@ namespace Kivo.VR
         void OnDestroy()
         {
             page.Cancel();
+            foreach (var input in tracking) input.trackingOriginUpdated -= Recentered;
             ClearArt();
             foreach (var symbol in symbols.Values) Destroy(symbol);
             if (veil) Destroy(veil);
@@ -197,7 +211,7 @@ namespace Kivo.VR
         public void Step(int direction)
         {
             if (finished && transport) return;
-            if (player != null && transport) { player.Seek(player.Position+direction*10000); Wake(); }
+            if (player != null && transport) Skip(direction);
             else (direction > 0 ? next : prev)?.Invoke();
         }
         public void Vertical(int direction)
@@ -207,6 +221,8 @@ namespace Kivo.VR
             player.SetVolume(volume+direction*5);
             volume = player.Volume;
             PlayerPrefs.SetInt("volume",volume);
+            volumeShown = Time.unscaledTime+2;
+            if (sheet=="volume") Transport();
             Wake();
         }
         public void TogglePlay()
@@ -219,13 +235,23 @@ namespace Kivo.VR
         {
             if (preview) { preview=false; panel.Visible=true; return; }
             if (!transport || finished) return;
-            panel.Visible = !panel.Visible;
-            if (panel.Visible) Wake();
+            if (sheet!=null) OpenSheet(null);
+            else if (Controls) HideControls();
+            else Wake();
         }
         public void Back()
         {
             if (preview) { TogglePanel(); return; }
-            if (transport) { ExitMovie(); return; }
+            if (panel.Dismiss!=null) { panel.Dismiss(); return; }
+            if (transport)
+            {
+                // Step out one layer at a time: a list, then the controls, then the movie.
+                if (sheet!=null) OpenSheet(null);
+                else if (Controls && !finished && player?.Begun==true) HideControls();
+                else if (Offered && !finished) upNext.Hide();
+                else ExitMovie();
+                return;
+            }
             if (history.Count > 0) history.Pop()();
         }
         void Push(Action screen)
@@ -253,14 +279,15 @@ namespace Kivo.VR
         void Header(string title)
         {
             if (player==null && api?.Token!=null) Rail();
-            panel.Label(title,44,24,1020,80,47,bold:true);
-            if (history.Count>0) panel.Button("Back",1170,24,226,Back);
+            Top(title);
         }
 
         void Login()
         {
             history.Clear();
             ClearArt();
+            watchlist = user = null;
+            libraries.Clear();
             password = "";
             Begin(Login);
             Icon("Kivo",56,42,116,Color.white);
@@ -312,8 +339,7 @@ namespace Kivo.VR
             Begin(CodeLogin);
             var cancel = page.Token;
             password = "";
-            panel.Label("Sign in with code",70,54,1020,90,56,bold:true);
-            panel.Button("Back",1130,60,240,Back);
+            Top("Sign in with code");
             var prompt = panel.Label("Getting a code…",70,178,1300,76,38,Muted,TextAnchor.MiddleCenter);
             try
             {
@@ -355,8 +381,7 @@ namespace Kivo.VR
         void PasswordLogin()
         {
             Begin(PasswordLogin);
-            panel.Label("Sign in with password",76,60,1020,92,52,bold:true);
-            panel.Button("Back",1130,60,230,Back);
+            Top("Sign in with password");
             panel.Label(server,76,160,1284,75,36,Muted);
             panel.Label("Username",76,300,255,80);
             panel.Button(username,330,300,1030,()=>Push(()=>KeyboardPage("Username",Back)));
@@ -383,13 +408,15 @@ namespace Kivo.VR
         async void Logout()
         {
             Begin(Login);
+            var cancel = page.Token;
             panel.Label("Signing out…",70,330,1100,120);
             try { await api.Send("DELETE","sessions/current"); }
             catch (UnauthorizedAccessException) { }
             catch
             {
+                if (cancel.IsCancellationRequested) return;
                 Message("Couldn’t reach Kivo to revoke this session.",Logout);
-                panel.Button("Sign out on headset only",735,454,557,ForgetSession);
+                panel.Button("Sign out on headset only",380,454,557,ForgetSession);
                 return;
             }
             ForgetSession();
@@ -398,9 +425,9 @@ namespace Kivo.VR
         void Message(string message, Action retry)
         {
             Begin(retry);
+            Top(null);
             panel.Label(message,70,252,1300,164,43);
             panel.Button("Try again",70,454,285,retry,true);
-            if (history.Count > 0) panel.Button("Back",380,454,245,Back);
         }
 
         string Value
@@ -417,6 +444,7 @@ namespace Kivo.VR
                 }
                 string visible = editField=="Password" ? new string('•',value.Length) : value;
                 editing.text = visible.Length > 48 ? "…"+visible.Substring(visible.Length-47) : visible;
+                if (editField=="Search") Suggest();
             }
         }
 
@@ -426,32 +454,119 @@ namespace Kivo.VR
         }
         void Delete() { if (editField != null && Value.Length > 0) Value = Value.Substring(0, Value.Length-1); }
 
+        bool punctuation;
         void KeyboardPage(string name, Action done)
         {
             Begin(()=>KeyboardPage(name,done));
             editField = name;
             submit = done;
-            if (name=="Search") Rail();
-            panel.Label(name,48,22,750,72,44,bold:true);
-            panel.Button("Back",1190,22,195,Back);
-            editing = panel.Label("",48,111,1320,80,40,Accent);
-            Value = Value;
-            var rows = shift ? new[] { "!@#$%^&*()_+", "QWERTYUIOP{}", "ASDFGHJKL:\"|", "ZXCVBNM<>?~" }
-                : new[] { "1234567890-=", "qwertyuiop[]", "asdfghjkl;'\\", "zxcvbnm,./`" };
-            for (int y=0; y<rows.Length; y++)
+            bool search = name=="Search";
+            if (search) Rail();
+            int x0 = search?40:56, pitch = search?74:133, w = pitch-8;
+            int x = Top(search?null:name);
+            if (search)
             {
-                int x = 56;
+                panel.Box(x,24,1396-x,72,Hex(0x191c23));
+                Icon("Search",x+18,43,34,Muted);
+                editing = panel.Label("",x+68,24,1310-x,72,36);
+                typing = panel.Label("Movies, shows and episodes",x+68,24,1310-x,72,33,Muted);
+            }
+            else
+            {
+                typing = null;
+                panel.Box(56,122,1324,88,Hex(0x191c23));
+                editing = panel.Label("",80,122,1276,88,40,Accent);
+            }
+            Value = Value;
+            void Key(string label,int left,int top,int width,Action act,bool on=false)
+            {
+                panel.Area(left,top,width,search?100:104,on?Accent:Tile,_=>act());
+                panel.Label(label,left+4,top,width-8,search?100:104,label.Length==1?42:29,on?Ink:Color.white,TextAnchor.MiddleCenter,true);
+            }
+            var rows = punctuation
+                ? shift && !search ? new[] { "1234567890", "[]{}%^*+=\\", "|~<>`" } : new[] { "1234567890", "-/:;()$&@\"", ".,?!'_#" }
+                : shift && !search ? new[] { "QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM" } : new[] { "qwertyuiop", "asdfghjkl", "zxcvbnm" };
+            int y0 = search?150:240, step = search?112:118;
+            for (int y=0; y<3; y++)
+            {
+                int left = x0+(y==1 && rows[1].Length==9 ? pitch/2 : y==2 ? pitch*3/2 : 0);
                 foreach (char c in rows[y])
                 {
-                    panel.Button(c.ToString(),x,210+y*111,99,()=>Type(c),false,96);
-                    x+=111;
+                    Key(c.ToString(),left,y0+y*step,w,()=>Type(c));
+                    left += pitch;
                 }
             }
-            panel.Button("Shift",56,680,190,()=>{shift=!shift; redraw();},shift);
-            panel.Button("Space",260,680,364,()=>Type(' '));
-            panel.Button("Delete",640,680,212,Delete);
-            panel.Button("Clear",868,680,196,()=>Value="");
-            panel.Button(name=="Search"?"Search":"Done",1080,680,296,submit,true);
+            if (!search) Key("Shift",x0,y0+2*step,pitch*3/2-8,()=>{ shift=!shift; redraw(); },shift);
+            Key("Delete",x0+pitch*17/2,y0+2*step,pitch*3/2-8,Delete);
+            int bottom = y0+3*step;
+            Key(punctuation?"abc":"123",x0,bottom,pitch*3/2-8,()=>{ punctuation=!punctuation; shift=false; redraw(); });
+            if (search)
+            {
+                Key("Space",x0+pitch*3/2,bottom,pitch*13/2-8,()=>Type(' '));
+                Key("Clear",x0+pitch*8,bottom,pitch*2-8,()=>Value="");
+                results = null;
+                ShowFound();
+                return;
+            }
+            Key(".",x0+pitch*3/2,bottom,w,()=>Type('.'));
+            if (name=="Server") { Key("-",x0+pitch*5/2,bottom,w,()=>Type('-')); Key(":",x0+pitch*7/2,bottom,w,()=>Type(':')); }
+            int space = name=="Server"?pitch*9/2:pitch*5/2;
+            Key("Space",x0+space,bottom,pitch*13/2-space-8,()=>Type(' '));
+            Key("Clear",x0+pitch*13/2,bottom,pitch*3/2-8,()=>Value="");
+            Key("Done",x0+pitch*8,bottom,pitch*2-8,()=>submit(),true);
+        }
+
+        Text typing; // What to search for, shown until something is typed.
+        List<JToken> found;
+        string foundFor;
+        int asking;
+        GameObject results;
+
+        // Results follow the typing after a short pause.
+        async void Suggest()
+        {
+            if (typing) typing.enabled = query.Length==0;
+            int ticket = ++asking;
+            var cancel = page.Token;
+            var term = query.Trim();
+            if (term==foundFor) return;
+            try
+            {
+                await Task.Delay(term.Length==0?0:280,cancel);
+                if (ticket!=asking || cancel.IsCancellationRequested) return;
+                List<JToken> works = null;
+                if (term.Length>0) works = Videos((await api.Send("GET","search?limit=100&q="+Escape(term),null,cancel))["works"]).ToList();
+                if (ticket!=asking || cancel.IsCancellationRequested) return;
+                found = works;
+                foundFor = term;
+                ShowFound();
+            }
+            catch (OperationCanceledException) { }
+            catch (UnauthorizedAccessException) { if (!cancel.IsCancellationRequested) ForgetSession(); }
+            catch
+            {
+                if (ticket!=asking || cancel.IsCancellationRequested) return;
+                found = null;
+                foundFor = null;
+                ShowFound("Couldn’t search. Check your connection.");
+            }
+        }
+
+        void ShowFound(string problem=null)
+        {
+            panel.Discard(results);
+            results = panel.Layer(()=>
+            {
+                if (found==null || found.Count==0)
+                {
+                    string say = problem ?? (found==null?"":"No videos match “"+foundFor+"”");
+                    panel.Label(say,812,300,576,120,31,Muted,TextAnchor.MiddleCenter);
+                    return;
+                }
+                panel.Label(found.Count==1?"1 result":found.Count>=100?"Top 100 results":found.Count+" results",812,112,320,58,29,Muted);
+                if (found.Count>6) panel.Button("See all",1206,110,190,()=>Push(()=>ShowGrid(new Catalog(foundFor,found) {Search=true})),false,60);
+                for (int i=0; i<Math.Min(6,found.Count); i++) Poster(found[i],812+i%3*199,184+i/3*326,186,246);
+            });
         }
     }
 }

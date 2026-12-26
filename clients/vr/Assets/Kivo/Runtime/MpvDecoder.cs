@@ -7,12 +7,12 @@ using static System.Runtime.InteropServices.CallingConvention;
 
 namespace Kivo.VR
 {
-    internal enum MediaState { Opening, Ready, Ended, Failed, AudioStalled, TimedOut, OutputBlocked }
+    internal enum MediaState { Opening, Ready, Ended, Failed, AudioStalled, TimedOut, OutputBlocked, Lost }
 
     internal interface IDecoder : IDisposable
     {
         void Open(Uri source, long positionMs, bool paused);
-        void Seek(long positionMs);
+        void Seek(long positionMs, bool exact);
         void Pause(bool paused);
         void Volume(int percent);
         MediaState Poll();
@@ -98,10 +98,10 @@ namespace Kivo.VR
             Check(mpv_command_async(handle, 1, new[] { "loadfile", source.AbsoluteUri, "replace", "-1",
                 "start=" + Seconds(positionMs), null }));
         }
-        public void Seek(long positionMs)
+        public void Seek(long positionMs, bool exact)
         {
             position = positionMs;
-            Check(mpv_command_async(handle, 2, new[] { "seek", Seconds(positionMs), "absolute+exact", null }));
+            Check(mpv_command_async(handle, 2, new[] { "seek", Seconds(positionMs), exact ? "absolute+exact" : "absolute+keyframes", null }));
         }
         public void Pause(bool paused) => Check(mpv_set_property_string(handle, "pause", paused ? "yes" : "no"));
         public void Volume(int percent) => Check(mpv_set_property_string(handle, "volume", percent.ToString(CultureInfo.InvariantCulture)));

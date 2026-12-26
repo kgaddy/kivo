@@ -78,7 +78,6 @@ namespace Kivo.VR
             }
 
             // Gilded organ pipes either side of the screen, over a dark back wall.
-            float back=-9.4f+bands*depth+.02f;
             Slab(mask,0x050405,0,-.4f,23.3f,34,20,.2f);
             foreach (int s in new[]{-1,1})
                 for (int i=0;i<8;i++)

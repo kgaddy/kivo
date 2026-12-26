@@ -138,7 +138,7 @@ namespace Kivo.VR
             Stars();
         }
 
-        void Stars()
+        void Stars(bool show=true)
         {
             // Distant pinpoints use one mesh. Vary brightness more than angular size.
             var stars=new List<Vector3>();
@@ -160,6 +160,7 @@ namespace Kivo.VR
                 }
                 order.AddRange(new[]{n,n+1,n+2,n,n+2,n+3});
             }
+            if (!show) return;
             var sky=Own(new Mesh {vertices=stars.ToArray(),triangles=order.ToArray(),colors=starlight.ToArray()});
             Draw(sky,Own(new Material(Resources.Load<Shader>("Globe"))));
         }

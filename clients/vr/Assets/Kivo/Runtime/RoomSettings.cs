@@ -1,20 +1,21 @@
 using System;
+using System.Linq;
 using UnityEngine;
 using static Kivo.VR.Panel;
 
 namespace Kivo.VR
 {
+    // The same four parts make up the Room page and the list above the movie's controls.
     public sealed partial class Cinema
     {
-        const int RoomRows=3;
-        string tab;
+        static readonly string[] Parts={"Rooms","Seat","Screen","Scene"};
+        string part="Rooms", tab;
         int roomRow;
 
         void LoadRoom()
         {
             tab=Rooms.All[scene].Tab;
-            // Bring the current room into view.
-            roomRow=Mathf.Max(0,Rooms.Listed(tab).IndexOf(scene)/2-RoomRows+1);
+            roomRow=-1;
             scale=Mathf.Min(Rooms.All[scene].LargestScale,PlayerPrefs.GetFloat("scale."+RoomId,PlayerPrefs.GetFloat("scale",1)));
             lift=PlayerPrefs.GetFloat("lift."+RoomId,PlayerPrefs.GetFloat("lift",0));
             lights=PlayerPrefs.GetFloat("lights."+RoomId,PlayerPrefs.GetFloat("lights",.65f));
@@ -24,119 +25,183 @@ namespace Kivo.VR
         void Settings()
         {
             Begin(Settings);
-            panel.Label("Room & screen",42,21,820,83,48,bold:true);
-            panel.Button("Recenter",890,28,244,Center,false,74);
-            panel.Button("Done",1150,28,250,Back,true,74);
-            var rooms=Rooms.Listed(tab);
+            Header("Room");
+            panel.Button("Recenter",1155,24,244,Center,false,72);
+            RoomChoices(40,130,676,2,3,166,64);
+            panel.Button("Hide menu",40,753,676,()=>{ preview=true; panel.Visible=false; });
+            panel.Box(744,132,2,693,Tile);
+            panel.Label(Rooms.All[scene].Name,778,125,621,56,36,bold:true);
+            string open=part=="Rooms"?"Seat":part;
+            PartTabs(Parts.Skip(1).ToArray(),open,778,188,621,Ink);
+            ShowPart(open,778,276,621,460);
+            panel.Button("Reset room",778,753,621,ResetRoom);
+        }
+
+        void RoomSheet()
+        {
+            const int x=40,y=96,w=700;
+            panel.Solid(x,y,w,488,Bar);
+            PartTabs(Parts,part,x+12,y+8,w-24,Bar);
+            ShowPart(part,x+16,y+88,w-32,388);
+        }
+
+        void PartTabs(string[] names,string open,int x,int y,int w,Color back)
+        {
+            int each=w/names.Length;
+            for (int i=0;i<names.Length;i++)
+            {
+                string name=names[i];
+                bool on=name==open;
+                var area=panel.Area(x+i*each,y,each-6,62,back,_=>{ part=name; redraw(); });
+                panel.Label(name,x+i*each,y,each-6,58,29,on?Color.white:Muted,TextAnchor.MiddleCenter,on);
+                panel.Box(x+i*each+8,y+61,each-22,4,on?Accent:Tile);
+                if (on) panel.Prefer(area);
+            }
+        }
+
+        void ShowPart(string name,int x,int y,int w,int h)
+        {
+            if (name=="Rooms") RoomChoices(x,y,w,3,2,154,54);
+            if (name=="Seat") SeatMap(x,y,w,h);
+            if (name=="Screen") ScreenPart(x,y,w);
+            if (name=="Scene") ScenePart(x,y,w);
+        }
+
+        void RoomChoices(int x,int y,int w,int across,int rows,int tall,int tabTall)
+        {
+            const int gap=10;
+            int wide=(w-gap*(Rooms.Tabs.Length-1))/Rooms.Tabs.Length;
             for (int i=0;i<Rooms.Tabs.Length;i++)
             {
                 string name=Rooms.Tabs[i];
-                const int gap=10;
-                int wide=(676-gap*(Rooms.Tabs.Length-1))/Rooms.Tabs.Length;
-                panel.Button(name,40+i*(wide+gap),130,wide,()=>{ tab=name; roomRow=0; Settings(); },tab==name,64);
+                panel.Button(name,x+i*(wide+gap),y,wide,()=>{ tab=name; roomRow=0; redraw(); },tab==name,tabTall);
             }
-            // Three rows of two. Longer lists scroll like the poster grid.
-            int lastRow=Mathf.Max(0,(rooms.Count+1)/2-RoomRows);
+            y+=tabTall+14;
+            var rooms=Rooms.Listed(tab);
+            int lastRow=Mathf.Max(0,(rooms.Count+across-1)/across-rows);
+            // Bring the current room into view.
+            if (roomRow<0) roomRow=rooms.IndexOf(scene)/across-rows+1;
             roomRow=Mathf.Clamp(roomRow,0,lastRow);
-            int tile=lastRow>0?309:330;
-            for(int i=roomRow*2;i<Mathf.Min(rooms.Count,(roomRow+RoomRows)*2);i++)
+            int tile=(w-(lastRow>0?46:0)-gap*(across-1))/across;
+            for (int i=roomRow*across;i<Mathf.Min(rooms.Count,(roomRow+rows)*across);i++)
             {
-                int index=rooms[i],x=40+i%2*(tile+16),y=208+(i/2-roomRow)*178;
+                int index=rooms[i],left=x+i%across*(tile+gap),top=y+(i/across-roomRow)*(tall+gap);
                 bool active=scene==index && !room.Blackout;
-                panel.Area(x,y,tile,166,active?Accent:Tile,_=>
+                panel.Area(left,top,tile,tall,active?Accent:Tile,_=>
                 {
                     room.Blackout=false;
                     if (scene!=index) Move(index);
-                    else Settings();
+                    else redraw();
                 });
-                var image=panel.Art(x+5,y+5,tile-10,116);
+                var image=panel.Art(left+5,top+5,tile-10,tall-50);
                 image.texture=Resources.Load<Texture2D>("Room"+index);
-                float crop=116f/(tile-10)*16/9;
-                image.uvRect=new Rect(0,(1-crop)/2,1,crop);
+                float crop=Mathf.Min(1,(tall-50f)/(tile-10)*16/9),side=Mathf.Min(1,(tile-10)/(tall-50f)*9/16);
+                image.uvRect=new Rect((1-side)/2,(1-crop)/2,side,crop);
                 image.enabled=image.texture!=null;
-                panel.Label(Rooms.All[index].Name,x+15,y+121,tile-31,43,28,active?Ink:Color.white,TextAnchor.MiddleCenter,true);
+                panel.Label(Rooms.All[index].Name,left+10,top+tall-44,tile-20,42,27,active?Ink:Color.white,TextAnchor.MiddleCenter,true);
             }
-            if (lastRow>0)
+            if (lastRow==0) return;
+            void Show(int row)
             {
-                void Show(int row)
-                {
-                    row=Mathf.Clamp(row,0,lastRow);
-                    if (row==roomRow) return;
-                    roomRow=row;
-                    Settings();
-                }
-                panel.Area(690,208,39,522,Tile,f=>Show(Mathf.RoundToInt(lastRow*f)),vertical:true);
-                float height=522f*RoomRows/(lastRow+RoomRows);
-                panel.Box(701,208+(522-height)*roomRow/lastRow,17,height,Accent);
-                scroll=amount=>Show(roomRow+amount);
+                row=Mathf.Clamp(row,0,lastRow);
+                if (row==roomRow) return;
+                roomRow=row;
+                redraw();
             }
-            panel.Button("Blackout",40,753,330,()=>{room.Blackout=!room.Blackout; Settings();},room.Blackout);
-            panel.Button("Look around",386,753,330,()=>{preview=true; panel.Visible=false;});
-            panel.Box(744,132,2,693,Tile);
-            panel.Label(Rooms.All[scene].Name,778,125,610,56,36,bold:true);
-            panel.Button("Seat    ·    "+Rooms.All[scene].Seats[SeatIndex].Name,778,192,621,()=>Push(ChooseSeat));
-            if (RoomId==2)
-            {
-                panel.Button("Standard",778,287,302,()=>Move(scene,null,false),!Giant);
-                panel.Button("Giant screen",1097,287,302,()=>Move(scene,null,true),Giant);
-            }
-            void Adjust(int y,string title,string value,float fraction,Action<float> change)
-            {
-                const int x=778,w=621;
-                panel.Label(title,x,y,365,46,29,bold:true);
-                panel.Label(value,x+365,y,256,46,28,Muted,TextAnchor.MiddleRight);
-                void Set(float f) { change(Mathf.Clamp01(f)); Settings(); }
-                panel.Area(x,y+49,w,59,Tile,Set,adjust:d=>Set(fraction+d/(title=="Screen size"?12f:title=="Screen height"?15f:20f)));
-                panel.Box(x+20,y+75,w-40,8,Hex(0x555b6c));
-                float fill=Mathf.Clamp01(fraction)*(w-40);
-                panel.Box(x+20,y+75,fill,8,Accent);
-                panel.Box(x+8+fill,y+62,24,34,Color.white);
-            }
-            float Snap(float v,int steps) => Mathf.Round(v*steps)/steps;
-            int top=RoomId==2?380:293;
-            if (Giant)
-                panel.Label("The front seat and full screen keep the original picture shape.",778,top,604,150,31,Muted);
-            else
-            {
-                float span=Rooms.All[scene].LargestScale-.65f;
-                Adjust(top,"Screen size",scale.ToString("P0"),(scale-.65f)/span,
-                    f=>PlayerPrefs.SetFloat("scale."+RoomId,scale=.65f+Snap(f,12)*span));
-                Adjust(top+119,"Screen height",$"{lift:+0.0;-0.0;0} m",(lift+.3f)/1.5f,
-                    f=>PlayerPrefs.SetFloat("lift."+RoomId,lift=Snap(f,15)*1.5f-.3f));
-            }
-            if (!room.Blackout) Adjust(top+(Giant?154:238),"Room light",lights.ToString("P0"),lights,
-                f=>PlayerPrefs.SetFloat("lights."+RoomId,lights=Snap(f,20)));
-            panel.Button("Reset room",778,753,302,()=>
-            {
-                foreach(string key in new[]{"scale","lift","lights","seat"}) PlayerPrefs.DeleteKey(key+"."+RoomId);
-                PlayerPrefs.SetFloat("scale."+RoomId,1);
-                PlayerPrefs.SetFloat("lift."+RoomId,0);
-                PlayerPrefs.SetFloat("lights."+RoomId,.65f);
-                if (RoomId==2) PlayerPrefs.DeleteKey("theater.giant");
-                room.Blackout=false;
-                LoadRoom();
-                Move(scene);
-            });
-            panel.Button("Volume   "+volume+"%",1097,753,302,()=>Push(VolumePanel));
+            int span=rows*(tall+gap)-gap;
+            panel.Area(x+w-36,y,36,span,Tile,null,vertical:true,drag:(f,_)=>Show(Mathf.RoundToInt(lastRow*f)));
+            float height=span*(float)rows/(lastRow+rows);
+            panel.Box(x+w-26,y+(span-height)*roomRow/lastRow,16,height,Accent);
+            scroll=amount=>Show(roomRow+amount);
         }
 
-        void VolumePanel()
+        void ScreenPart(int x,int y,int w)
         {
-            Begin(VolumePanel);
-            panel.Label("Volume",54,46,800,70,48,bold:true);
-            panel.Button("Done",1130,46,251,Back,true);
-            panel.Label(volume+"%",55,274,1330,110,60,Accent,TextAnchor.MiddleCenter,true);
+            if (RoomId==2)
+            {
+                Choice("Picture",new[]{"Standard","Giant"},Giant?1:0,x,y,w,i=>Move(scene,null,i==1));
+                y+=82;
+            }
+            if (Giant)
+            {
+                panel.Label("Giant uses the front seat and fills the whole screen.",x,y,w,90,29,Muted);
+                return;
+            }
+            float span=Rooms.All[scene].LargestScale-.65f;
+            Slider("Size",()=>$"{scale*100:0}%",(scale-.65f)/span,12,x,y,w,
+                f=>PlayerPrefs.SetFloat("scale."+RoomId,scale=.65f+f*span));
+            Slider("Height",()=>$"{lift:+0.0;-0.0;0} m",(lift+.3f)/1.5f,15,x,y+128,w,
+                f=>PlayerPrefs.SetFloat("lift."+RoomId,lift=f*1.5f-.3f));
+        }
+
+        void ScenePart(int x,int y,int w)
+        {
+            if (!room.Blackout)
+            {
+                Slider("Room light",()=>$"{lights*100:0}%",lights,20,x,y,w,f=>PlayerPrefs.SetFloat("lights."+RoomId,lights=f));
+                y+=124;
+                foreach (var option in Rooms.All[scene].Options)
+                {
+                    string key=option.Key+"."+RoomId;
+                    Choice(option.Name,option.Choices,Mathf.Clamp(PlayerPrefs.GetInt(key,0),0,option.Choices.Length-1),x,y,w,i=>
+                    {
+                        if (moving) return;
+                        PlayerPrefs.SetInt(key,i);
+                        Move(scene,rebuild:true);
+                    });
+                    y+=74;
+                }
+            }
+            Choice("Blackout",new[]{"Off","On"},room.Blackout?1:0,x,y,w,i=>{ room.Blackout=i==1; redraw(); });
+        }
+
+        void Choice(string name,string[] labels,int on,int x,int y,int w,Action<int> pick)
+        {
+            const int left=190,gap=8;
+            int each=(w-left-gap*(labels.Length-1))/labels.Length;
+            panel.Label(name,x,y,left-10,62,29,bold:true);
+            for (int i=0;i<labels.Length;i++)
+            {
+                int index=i;
+                panel.Button(labels[i],x+left+i*(each+gap),y,each,()=>{ if (index!=on) pick(index); },i==on,62);
+            }
+        }
+
+        void Slider(string title,Func<string> value,float fraction,int steps,int x,int y,int w,Action<float> change)
+        {
+            panel.Label(title,x,y,330,46,29,bold:true);
+            var number=panel.Label(value(),x+w-256,y,256,46,28,Muted,TextAnchor.MiddleRight);
+            UnityEngine.UI.Image bar=null,knob=null;
             void Set(float f)
             {
-                volume=Mathf.Clamp(Mathf.RoundToInt(f*20)*5,0,100);
-                PlayerPrefs.SetInt("volume",volume);
-                player?.SetVolume(volume);
-                VolumePanel();
+                float to=Mathf.Round(Mathf.Clamp01(f)*steps);
+                if (to==Mathf.Round(fraction*steps)) return;
+                change(fraction=to/steps);
+                number.text=value();
+                Place();
             }
-            panel.Area(90,425,1260,110,Tile,Set,adjust:d=>Set(volume/100f+d*.05f));
-            panel.Box(114,473,1212,14,Hex(0x555b6c));
-            panel.Box(114,473,12.12f*volume,14,Accent);
-            panel.Box(100+12.12f*volume,451,28,58,Color.white);
+            void Place()
+            {
+                float fill=Mathf.Clamp01(fraction)*(w-40);
+                bar.rectTransform.sizeDelta=new Vector2(fill,8);
+                knob.rectTransform.anchoredPosition=new Vector2(x+8+fill,-(y+62));
+            }
+            panel.Area(x,y+49,w,59,Tile,null,adjust:d=>Set(fraction+d/(float)steps),drag:(f,_)=>Set((f*w-20)/(w-40)));
+            panel.Box(x+20,y+75,w-40,8,Hex(0x555b6c));
+            bar=panel.Box(x+20,y+75,1,8,Accent);
+            knob=panel.Box(x+8,y+62,24,34,Color.white);
+            Place();
+        }
+
+        void ResetRoom()
+        {
+            if (moving) return;
+            foreach (string key in new[]{"scale","lift","lights","seat"}.Concat(Rooms.All[scene].Options.Select(o=>o.Key))) PlayerPrefs.DeleteKey(key+"."+RoomId);
+            PlayerPrefs.SetFloat("scale."+RoomId,1);
+            PlayerPrefs.SetFloat("lift."+RoomId,0);
+            PlayerPrefs.SetFloat("lights."+RoomId,.65f);
+            if (RoomId==2) PlayerPrefs.DeleteKey("theater.giant");
+            Move(scene,rebuild:true);
         }
     }
 }

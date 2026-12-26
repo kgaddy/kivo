@@ -29,8 +29,9 @@ namespace Kivo.VR
         public MediaState Poll()
         {
             var state=(MediaState)video.Call<int>("state");
-            if (state!=MediaState.Ready) return state;
-            Position=video.Call<long>("position");
+            if (state!=MediaState.Ready && state!=MediaState.Opening) return state;
+            if (state==MediaState.Ready) Position=video.Call<long>("position");
+            // The first picture after a jump shows before the clock starts moving.
             using var buffer=video.Call<AndroidJavaObject>("acquire");
             if (buffer==null) return state;
             int w=video.Get<int>("outputWidth"), h=video.Get<int>("outputHeight");
@@ -45,7 +46,7 @@ namespace Kivo.VR
             return state;
         }
 
-        public void Seek(long ms) => video.Call("seek",ms);
+        public void Seek(long ms,bool exact) => video.Call("seek",ms,exact);
         public void Pause(bool pause) => video?.Call("pause",pause);
         public void Volume(int percent)
         {

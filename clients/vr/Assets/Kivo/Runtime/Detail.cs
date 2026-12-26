@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using Newtonsoft.Json.Linq;
 using UnityEngine;
+using UnityEngine.UI;
 using static Kivo.VR.Panel;
 
 namespace Kivo.VR
@@ -34,9 +36,9 @@ namespace Kivo.VR
             var fade=panel.Art(464,0,976,Height);
             fade.texture=gradient;
             fade.enabled=true;
-            panel.Button("Back",46,37,150,Back,false,72);
+            int beside=Top(null);
             if (work["episode"]?["seriesTitle"]!=null)
-                panel.Label((string)work["episode"]["seriesTitle"],224,36,747,72,31,Muted);
+                panel.Label((string)work["episode"]["seriesTitle"],beside,24,747,72,31,Muted);
             panel.Label(Title(work),46,125,879,118,58,bold:true);
             var versions=work["versions"].Where(v=>(bool)v["available"]).ToList();
             var last=versions.FirstOrDefault(v=>(string)v["id"]==(string)work["userState"]?["versionId"]);
@@ -55,17 +57,35 @@ namespace Kivo.VR
                 Watch(work,new Selection { workId=id,versionId=choice.versionId,audioTrackId=choice.audioTrackId,
                     subtitleTrackId=choice.subtitleTrackId,positionMs=restart?0L:null });
             }
-            if (series) panel.Button((string)work["kind"]=="series"?"Seasons":"Episodes",46,320,276,()=>Push(()=>Children(id,Title(work),0)),true,82);
+            if (series) panel.Button((string)work["kind"]=="series"?"Seasons":"Episodes",46,320,276,()=>Push(()=>Children(id,Title(work))),true,82);
             else if ((bool)work["available"] && version!=null)
                 panel.Button(resume>0?"Resume "+Clock(resume):"Play",46,320,276,()=>Play(false),true,82);
             else panel.Label("Unavailable",46,320,276,82,31,Muted);
-            panel.Button("Lists",337,320,156,()=>Push(()=>EditLists(work,choice)),false,82);
-            bool played=(bool?)work["userState"]?["played"]==true;
-            if (!series) panel.Button(played?"Mark unwatched":"Mark watched",508,320,263,()=>
-                Read(()=>Detail(id),$"works/{id}/user-state",_=>Detail(id),new { played=!played },"PATCH"),false,82);
+            int next=333;
+            if (work["episode"]?["nextId"] is JToken nextId)
+            {
+                panel.Button("Next episode",next,320,236,()=>Push(()=>Detail((string)nextId)),false,82);
+                next+=247;
+            }
+            WatchlistButton(work,id,next,320);
+            next+=243;
+            if (!series)
+            {
+                WatchedButton(work,choice,next,320);
+                next+=225;
+            }
+            int more=next;
+            panel.Area(more,320,162,82,Tile,_=>
+            {
+                var rows=new List<(string,bool,Action)>();
+                if (resume>0 && version!=null) rows.Add(("Start over",false,()=>Play(true)));
+                rows.Add(("Add to a list",false,()=>Push(()=>EditLists(work,choice))));
+                Menu(more,410,320,rows.ToArray());
+            });
+            Icon("More",more+18,345,32,Color.white);
+            panel.Label("More",more+62,322,96,78,31,bold:true);
             if (resume>0 && version!=null)
             {
-                panel.Button("Start over",786,320,205,()=>Play(true),false,82);
                 panel.Box(46,415,276,6,Tile);
                 panel.Box(46,415,276*Mathf.Clamp01((float)resume/Math.Max(1,duration)),6,Accent);
             }
@@ -74,8 +94,6 @@ namespace Kivo.VR
             panel.Label(about,46,444,795,157,31,null,TextAnchor.UpperLeft);
             var directors=work["credits"]?.Where(c=>(string)c["role"]=="director").Select(c=>(string)c["name"]).Take(2);
             if (directors?.Any()==true) panel.Label("Directed by "+string.Join(", ",directors),46,603,790,49,28,Muted);
-            if (work["episode"]?["nextId"] is JToken nextId)
-                panel.Button("Next episode",1100,38,290,()=>Push(()=>Detail((string)nextId)));
             if (version==null) return;
             panel.Label("Audio and subtitles",46,676,780,54,32,bold:true);
             void Pick(string type,int x,int width,string selected)
@@ -111,27 +129,144 @@ namespace Kivo.VR
             }));
         }
 
-        void EditLists(JObject work,Selection choice)
+        string watchlist; // Its id, once the server has named it.
+        readonly HashSet<string> saving=new();
+
+        static JArray ListIds(JObject work)
         {
-            Read(()=>EditLists(work,choice),"lists",data=>
-            {
-                var ids=work["listIds"] as JArray ?? new JArray();
-                work["listIds"]=ids;
-                var options=new List<(string,Action)>();
-                foreach(var list in data["items"].Where(l=>(string)l["kind"]=="manual"))
-                {
-                    string key=(string)list["id"];
-                    bool member=ids.Any(v=>(string)v==key);
-                    options.Add(((member?"Remove from ":"Add to ")+(string)list["name"],()=>
-                        Read(()=>EditLists(work,choice),"lists/"+key+"/works"+(member?"/"+choice.workId:""),_=>
-                        {
-                            if(member) ids.First(v=>(string)v==key).Remove();
-                            else ids.Add(key);
-                            Back();
-                        },member?null:new{workId=choice.workId},member?"DELETE":"POST")));
-                }
-                Options("Lists",options);
-            });
+            // Setting the array again would store a copy and leave the page editing a stray one.
+            if (work["listIds"] is not JArray) work["listIds"]=new JArray();
+            return (JArray)work["listIds"];
         }
+        static bool InList(JObject work,string list) => ListIds(work).Any(v=>(string)v==list);
+
+        // Shows the change at once and takes it back if the server refuses.
+        async void ToggleList(JObject work,string workId,string list,Action<bool> show)
+        {
+            if (!saving.Add(workId+list)) return;
+            var ids=ListIds(work);
+            bool add=!InList(work,list);
+            void Put(bool member)
+            {
+                var entry=ids.FirstOrDefault(v=>(string)v==list);
+                if (member && entry==null) ids.Add(list);
+                else if (!member) entry?.Remove();
+            }
+            Put(add);
+            show(false);
+            var cancel=page.Token;
+            try
+            {
+                await api.Send(add?"POST":"DELETE","lists/"+list+"/works"+(add?"":"/"+workId),add?new { workId }:null);
+                changes++;
+            }
+            catch (UnauthorizedAccessException) { Put(!add); if (!cancel.IsCancellationRequested) ForgetSession(); }
+            catch
+            {
+                Put(!add);
+                show(true);
+            }
+            finally { saving.Remove(workId+list); }
+        }
+
+        async void WatchlistButton(JObject work,string id,int x,int y)
+        {
+            RawImage plus=null,check=null;
+            Text label=null;
+            panel.Area(x,y,232,82,Tile,async _=>
+            {
+                if (watchlist==null) await Find();
+                if (!check) return;
+                if (watchlist==null) Show(true);
+                else ToggleList(work,id,watchlist,Show);
+            });
+            plus=Icon("Plus",x+20,y+25,32,Color.white);
+            check=Icon("Check",x+20,y+25,32,Accent);
+            label=panel.Label("Watchlist",x+64,y+2,160,78,31,bold:true);
+            void Show(bool failed)
+            {
+                if (!check) return; // The page has gone.
+                bool member=watchlist!=null && InList(work,watchlist);
+                check.enabled=member;
+                plus.enabled=!member;
+                label.text=failed?"Try again":"Watchlist";
+            }
+            var cancel=page.Token;
+            async Task Find()
+            {
+                try
+                {
+                    var lists=await api.Send("GET","lists",null,cancel);
+                    watchlist=(string)lists["items"].FirstOrDefault(l=>(bool?)l["builtIn"]==true)?["id"];
+                }
+                catch (Exception e) { if (!cancel.IsCancellationRequested) Debug.LogWarning("Kivo watchlist unavailable: "+e.GetType().Name); }
+            }
+            Show(false);
+            if (watchlist!=null) return;
+            await Find();
+            Show(false);
+        }
+
+        // Checked at once, like Watchlist. Either way the server forgets the resume point.
+        void WatchedButton(JObject work,Selection choice,int x,int y)
+        {
+            string id=choice.workId;
+            RawImage check=null;
+            Text label=null;
+            bool played=(bool?)work["userState"]?["played"]==true;
+            void Show(bool failed)
+            {
+                check.color=played?Accent:Hex(0x8d94a6);
+                label.text=failed?"Try again":"Watched";
+            }
+            panel.Area(x,y,214,82,Tile,_=>Toggle());
+            check=Icon("Check",x+20,y+25,32,Accent);
+            label=panel.Label("",x+64,y+2,144,78,31,bold:true);
+            Show(false);
+            async void Toggle()
+            {
+                if (!saving.Add(id)) return;
+                played=!played;
+                Show(false);
+                var cancel=page.Token;
+                try
+                {
+                    var state=await api.Send("PATCH",$"works/{id}/user-state",new { played });
+                    changes++;
+                    bool resumed=((long?)work["userState"]?["positionMs"]??0)>0;
+                    work["userState"]=state;
+                    if (resumed && !cancel.IsCancellationRequested) TitlePage(work,choice);
+                }
+                catch (UnauthorizedAccessException) { if (!cancel.IsCancellationRequested) ForgetSession(); }
+                catch
+                {
+                    played=!played;
+                    if (!cancel.IsCancellationRequested) Show(true);
+                }
+                finally { saving.Remove(id); }
+            }
+        }
+
+        void EditLists(JObject work,Selection choice) => Read(()=>EditLists(work,choice),"lists",data=>
+        {
+            var lists=data["items"].Where(l=>(string)l["kind"]=="manual").ToList();
+            Action shown=null;
+            void Show(int offset,string refused=null)
+            {
+                var options=new List<(string,Action)>();
+                for (int i=0;i<lists.Count;i++)
+                {
+                    string key=(string)lists[i]["id"],name=(string)lists[i]["name"];
+                    int first=i/10*10;
+                    options.Add(((key==refused?"Try again   ":InList(work,key)?"✓   ":"Add to ")+name,()=>ToggleList(work,choice.workId,key,failed=>
+                    {
+                        if (redraw==shown) Show(first,failed?key:null);
+                    })));
+                }
+                Options("Lists",options,offset);
+                shown=redraw;
+            }
+            Show(0);
+        });
     }
 }

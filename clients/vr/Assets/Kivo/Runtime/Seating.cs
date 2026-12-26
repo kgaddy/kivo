@@ -44,32 +44,38 @@ namespace Kivo.VR
         bool giant;
         int SeatIndex => Giant ? 1 : Mathf.Clamp(PlayerPrefs.GetInt("seat."+RoomId,0),0,Rooms.All[scene].Seats.Length-1);
 
-        void ChooseSeat()
+        // Seats as they lie in the room, fitted to the space given.
+        void SeatMap(int x,int y,int w,int h)
         {
-            Begin(ChooseSeat);
-            panel.Label("Choose a seat",48,32,1050,88,48,bold:true);
-            panel.Button("Back",1160,36,230,Back);
-            panel.Box(394,161,652,12,Accent);
-            panel.Label("SCREEN",450,188,540,52,26,Muted,TextAnchor.MiddleCenter);
+            const int wide=186,tall=66;
+            panel.Box(x+w*.24f,y+4,w*.52f,10,Accent);
+            panel.Label("SCREEN",x,y+16,w,38,24,Muted,TextAnchor.MiddleCenter);
             var seats=Rooms.All[scene].Seats;
+            var spots=new Vector2[seats.Length];
+            Vector2 low=Vector2.one*1e6f,high=-low;
+            for (int i=0;i<seats.Length;i++)
+            {
+                var p=seats[i].Eye;
+                spots[i]=seats[i].Map ?? (RoomId==2 ? new Vector2(p.x*145,-p.z*56) : new Vector2(p.x*172,-p.z*101));
+                low=Vector2.Min(low,spots[i]);
+                high=Vector2.Max(high,spots[i]);
+            }
+            float sx=Mathf.Min(1,(w-wide)/Mathf.Max(1,high.x-low.x)),sy=Mathf.Min(1,(h-64-tall)/Mathf.Max(1,high.y-low.y));
             for (int i=0;i<seats.Length;i++)
             {
                 int index=i;
-                Vector3 p=seats[i].Eye;
-                var x=720+p.x*(RoomId==2?145:172);
-                var y=RoomId==2 ? 493-p.z*56 : 394-p.z*101;
-                if (seats[i].Map is Vector2 spot) (x,y)=(720+spot.x,410+spot.y);
-                panel.Button(seats[i].Name,x-150,y-54,300,()=>Move(scene,index),i==SeatIndex,108);
+                var at=spots[i]-(low+high)/2;
+                panel.Button(seats[i].Name,x+w/2f+at.x*sx-wide/2,y+64+(h-64)/2f+at.y*sy-tall/2,wide,
+                    ()=>{ if (index!=SeatIndex || Giant) Move(scene,index); },i==SeatIndex,tall);
             }
-            panel.Label("Current seat    /    "+seats[SeatIndex].Name,44,748,1352,66,31,Muted,TextAnchor.MiddleCenter);
         }
 
-        void Move(int destination,int? seat=null,bool? preset=null)
+        void Move(int destination,int? seat=null,bool? preset=null,bool rebuild=false)
         {
-            if (!moving) StartCoroutine(ChangeView(destination,seat,preset));
+            if (!moving) StartCoroutine(ChangeView(destination,seat,preset,rebuild));
         }
 
-        IEnumerator ChangeView(int destination,int? seat,bool? preset)
+        IEnumerator ChangeView(int destination,int? seat,bool? preset,bool rebuild)
         {
             moving=true;
             if (!veil)
@@ -91,34 +97,35 @@ namespace Kivo.VR
                 }
                 veil.SetFloat("_Opacity",to);
             }
-            curtain.enabled=true;
-            yield return Fade(0,1);
-            if (scene!=destination)
+            try
             {
-                scene=destination;
-                PlayerPrefs.SetInt("scene",RoomId);
-                room.Dispose();
-                room=new Rooms(world,scene);
-                LoadRoom();
+                curtain.enabled=true;
+                yield return Fade(0,1);
+                yield return null; // Building a room holds up the next frame, so show the black one first.
+                if (scene!=destination || rebuild)
+                {
+                    scene=destination;
+                    PlayerPrefs.SetInt("scene",RoomId);
+                    room.Dispose();
+                    room=new Rooms(world,scene);
+                    LoadRoom();
+                }
+                if (seat.HasValue || preset.HasValue)
+                {
+                    if (RoomId==2) PlayerPrefs.SetInt("theater.giant",(giant=preset??false)?1:0);
+                    if (seat.HasValue) PlayerPrefs.SetInt("seat."+RoomId,seat.Value);
+                }
+                room.Sit(SeatIndex);
+                // Stay in the menu, so the next choice is one press away.
+                redraw();
+                yield return null;
+                yield return Fade(1,0);
             }
-            if (seat.HasValue || preset.HasValue)
+            finally
             {
-                if (RoomId==2) PlayerPrefs.SetInt("theater.giant",(giant=preset??false)?1:0);
-                if (seat.HasValue) PlayerPrefs.SetInt("seat."+RoomId,seat.Value);
+                curtain.enabled=false;
+                moving=false;
             }
-            room.Sit(SeatIndex);
-            Center();
-            if (seat.HasValue)
-            {
-                Back();
-                preview=true;
-                panel.Visible=false;
-            }
-            else Settings();
-            yield return null;
-            yield return Fade(1,0);
-            curtain.enabled=false;
-            moving=false;
         }
     }
 }

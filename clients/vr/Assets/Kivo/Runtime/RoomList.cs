@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using UnityEngine;
 
 namespace Kivo.VR
 {
@@ -23,39 +24,52 @@ namespace Kivo.VR
             public bool Curved, FilmLight, FrameWhenIdle;
             // Camera angle for the preview picture.
             public float Yaw, Pitch;
+            // What can be changed about this room. The first choice of each is how it normally looks.
+            public Option[] Options=Array.Empty<Option>();
             public float LargestScale => Widest>0 ? Widest/Width : 1.25f;
         }
+
+        internal sealed class Option
+        {
+            public readonly string Key, Name;
+            public readonly string[] Choices;
+            public Option(string key,string name,params string[] choices) { Key=key; Name=name; Choices=choices; }
+        }
+        static readonly Option Fire=new("fire","Fire","Lit","Out"), Snow=new("snow","Snow","Falling","Clear"),
+            Aurora=new("aurora","Aurora","Bright","Faint","Off");
+        static Option TimeOfDay(params string[] choices) => new("time","Time of day",choices);
+        int Pick(string key) => PlayerPrefs.GetInt(key+"."+place.Id,0);
 
         // To add a room, add an entry with the next unused Id. Order here is the order in the picker.
         // Ids of removed rooms: 3, 11, 12.
         internal static readonly List<Place> All=new()
         {
-            new() { Id=0, Name="Hearth", Tab="Indoors", Build=r=>r.Hearth(), Distance=4.75f, Width=5.82f, Top=3.48f, FrameWhenIdle=true, Yaw=-29,
+            new() { Id=0, Name="Hearth", Tab="Indoors", Build=r=>r.Hearth(), Distance=4.75f, Width=5.82f, Top=3.48f, FrameWhenIdle=true, Yaw=-29, Options=new[] { TimeOfDay("Sunset","Night"), Fire },
                 Seats=new[] { new Seat("Sofa",0,0,0), new Seat("Fireside",-2.45f,0,.72f),
-                    new Seat("Window",2.45f,0,.72f), new Seat("Daybed",0,.24f,-2.28f) } },
+                    new Seat("Reading side",2.45f,0,.72f), new Seat("Daybed",0,.24f,-2.28f) } },
             new() { Id=15, Name="Winter Hearth", Tab="Indoors", Build=r=>r.Hearth(true), Distance=4.75f, Width=5.82f, Top=3.48f, Watching=.34f,
-                FrameWhenIdle=true, Yaw=-62,
+                FrameWhenIdle=true, Yaw=-62, Options=new[] { Snow, Fire },
                 Seats=new[] { new Seat("Sofa",0,0,0), new Seat("Fireside",-2.45f,0,.72f),
-                    new Seat("Window",2.45f,0,.72f), new Seat("Daybed",0,.24f,-2.28f) } },
+                    new Seat("Reading side",2.45f,0,.72f), new Seat("Daybed",0,.24f,-2.28f) } },
             new() { Id=10, Name="Snowed In", Tab="Indoors", Build=r=>r.SnowedIn(), Distance=5.6f, Width=6.4f, Centre=.9f, Floor=-.75f,
-                Widest=7.4f, Top=3.4f, FilmLight=true, Yaw=-33, Pitch=-1,
+                Widest=7.4f, Top=3.4f, FilmLight=true, Yaw=-33, Pitch=-1, Options=new[] { Snow, Fire },
                 Seats=new[] { new Seat("Sofa",0,0,0,0,30), new Seat("Fireside",-2.3f,0,.9f,-400,-60),
                     new Seat("Reading chair",2.3f,0,.9f,400,-60), new Seat("Loft",0,2.95f,-2.7f,0,230) } },
-            new() { Id=4, Name="Lakeside", Tab="Outdoors", Build=r=>r.Outdoors(false), Yaw=-28, Pitch=3,
+            new() { Id=4, Name="Lakeside", Tab="Outdoors", Build=r=>r.Lakeside(), Yaw=-28, Pitch=3, Options=new[] { TimeOfDay("Sunset","Night") },
                 Seats=new[] { new Seat("Pier",0,0,0), new Seat("Lantern",-2,0,-1.35f), new Seat("Shore",2,0,-1.35f) } },
             new() { Id=18, Name="Still Lake", Tab="Outdoors", Build=r=>r.StillLake(), Distance=7, Width=8.6f, Centre=1.3f, Watching=.44f,
-                FilmLight=true, Yaw=180, Pitch=-9,
+                FilmLight=true, Yaw=180, Pitch=-9, Options=new[] { Aurora },
                 Seats=new[] { new Seat("Dock",0,0,0,0,30), new Seat("Closer",0,0,1.2f,0,-120), new Seat("Farther",0,0,-2.6f,0,200) } },
             new() { Id=13, Name="Northern Lights", Tab="Outdoors", Build=r=>r.NorthernLights(), Distance=7, Width=8.4f, Centre=1.3f,
-                FilmLight=true, Yaw=-42, Pitch=-6,
+                FilmLight=true, Yaw=-42, Pitch=-6, Options=new[] { Aurora, Fire },
                 Seats=new[] { new Seat("Dock",0,0,0), new Seat("By the fire",-1.75f,0,-1), new Seat("Boat side",1.75f,0,-1) } },
-            new() { Id=5, Name="Campfire", Tab="Outdoors", Build=r=>r.Outdoors(true), Distance=7.7f, Width=9.55f, Yaw=8, Pitch=4,
+            new() { Id=5, Name="Campfire", Tab="Outdoors", Build=r=>r.Campfire(), Distance=7.7f, Width=9.55f, FilmLight=true, Yaw=8, Pitch=4, Options=new[] { TimeOfDay("Night","Dusk"), Fire },
                 Seats=new[] { new Seat("Log",0,0,0), new Seat("Pines",-2,0,-1.35f), new Seat("Embers",2,0,-1.35f) } },
             new() { Id=14, Name="Canyon Camp", Tab="Outdoors", Build=r=>r.CanyonCamp(), Distance=7.7f, Width=9, Centre=1.4f,
-                FilmLight=true, Yaw=46, Pitch=-2,
+                FilmLight=true, Yaw=46, Pitch=-2, Options=new[] { TimeOfDay("Night","Dusk"), Fire },
                 Seats=new[] { new Seat("Campfire",0,0,0), new Seat("Tent side",-2.1f,0,-1), new Seat("Van side",2.1f,0,-1) } },
             new() { Id=19, Name="Dunes", Tab="Outdoors", Build=r=>r.Dunes(), Distance=7.7f, Width=9.4f, Centre=1.3f, Watching=.42f,
-                FilmLight=true, Yaw=84, Pitch=1,
+                FilmLight=true, Yaw=84, Pitch=1, Options=new[] { TimeOfDay("Dusk","Night") },
                 Seats=new[] { new Seat("On the sand",0,0,0,0,30), new Seat("Closer",0,0,1.6f,0,-120), new Seat("Farther",0,.3f,-2.6f,0,200) } },
             new() { Id=1, Name="Moon", Tab="Space", Build=r=>r.Moon(), Floor=-1.06f, Pitch=6,
                 Seats=new[] { new Seat("Landing",0,0,0), new Seat("Crater rim",-2.5f,.32f,-1.8f), new Seat("Overlook",2.5f,.22f,-1.8f) } },

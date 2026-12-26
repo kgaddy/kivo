@@ -12,11 +12,11 @@ namespace Kivo.VR
             var wool=Surface(.12f,1.4f,sheen:.7f,pattern:5); var cloth=Surface(.12f,1.4f,sheen:.5f);
             var iron=Surface(.1f,.8f,.2f,metal:.4f,rough:2.5f); var paint=Surface(.12f,1.2f,.25f,rough:1.8f); var fluff=Surface(.1f,1);
             var shore=Surface(.2f,.35f); var range=Surface(.3f,0); range.Far=true;
-            var needles=Surface(.4f,.2f); var caps=Surface(.1f,.3f); var wild=Surface(.4f,0); wild.Far=true; var tops=Surface(.1f,0); tops.Far=true;
+            var needles=Foliage(.25f,.2f); var caps=Foliage(.1f,.3f); var wild=Foliage(.25f,0); wild.Far=true; var tops=Foliage(.1f,0); tops.Far=true;
             var house=Surface(.3f,.4f,pattern:4);
             foreach (var b in new[]{shore,range,needles,caps,wild,tops,house}) b.Mirror=water;
 
-            Dome("Aurora",m=>m.SetFloat("_Water",water));
+            Dome("Aurora",m=>{ m.SetFloat("_Water",water); m.SetFloat("_Aurora",Curtains); });
             var lake=Dynamic(PrimitiveType.Quad,Own(new Material(Resources.Load<Shader>("Water"))));
             lake.GetComponent<MeshFilter>().sharedMesh=Own(new Mesh{vertices=new Vector3[]{new(-145,water,-145),new(-145,water,145),new(145,water,145),new(145,water,-145)},triangles=new[]{0,1,2,0,2,3},bounds=new Bounds(Vector3.zero,Vector3.one*290)});
 
@@ -30,19 +30,19 @@ namespace Kivo.VR
                 return y;
             }
             Land(shore,range,Height,0xd3dfec,40,146,260,46,72,(x,z,up)=>Coast(x,z)<9?1:Mathf.Lerp(.30f,1,Mathf.SmoothStep(0,1,(up-.46f)/.24f)));
-            for (int i=0,made=0;i<2400 && made<165;i++)
+            for (int i=0,made=0;i<2400 && made<140;i++)
             {
                 float a=R()*Mathf.PI*2,r=11+R()*78,x=Mathf.Sin(a)*r,z=Mathf.Cos(a)*r,t=Coast(x,z);
                 if (t<1.2f || t>17 || new Vector2(x+25,z-19).magnitude<6.5f) continue;
-                bool near=r<38;
-                Fir(near?needles:wild,near?caps:tops,x,Height(x,z)-.15f,z,3.6f+R()*6.5f,0x1c3029,0xc9d8e6);
+                bool near=r<34;
+                SnowFir(near?bark:wild,near?needles:wild,near?caps:tops,new Vector3(x,Height(x,z)-.15f,z),3.6f+R()*6.5f,0x3c6355,near?9:7,near?7:5);
                 made++;
             }
             for (int i=0;i<46;i++)
             {
                 float z=-5+R()*46,s=i%2==0?-1:1,x=s*17;
                 for (int k=0;k<40 && Coast(x,z)<-.2f;k++) x+=s*.5f;
-                Stone(shore,0x5c6066,new Vector3(x,water+.05f,z),.4f+R()*1.1f);
+                Stone(shore,0x5c6066,new Vector3(x,water+.05f,z),.4f+R()*1.1f,level:2);
             }
 
             // Dock.
@@ -76,16 +76,20 @@ namespace Kivo.VR
             var bowl=new Vector3(-1.45f,floor,1.25f);
             Lathe(iron,0x2a2422,At(bowl.x,bowl.y,bowl.z),30,new Vector2[]{new(.18f,0),new(.12f,.1f),new(.3f,.2f),new(.42f,.36f),new(.44f,.37f),new(.4f,.35f),new(.26f,.22f),new(0,.2f)});
             for (int i=0;i<4;i++) { float a=i*1.4f; var d=new Vector3(Mathf.Cos(a),0,Mathf.Sin(a))*.24f; Rod(bark,0x2d1c13,bowl+d+Vector3.up*.27f,bowl-d*.4f+Vector3.up*.44f,.042f,9); }
-            Put(PrimitiveType.Sphere,Paint(0xff6a24,true),bowl.x,bowl.y+.26f,bowl.z,.42f,.08f,.42f);
-            Flames(bowl+Vector3.up*.26f,.62f,.55f);
-            Firelight(bowl+Vector3.up*.72f,1.25f,8);
-            Drift(bowl+new Vector3(-.3f,.4f,-.3f),new Vector3(.6f,1.5f,.6f),26,.012f,new Color(1.6f,.55f,.12f),new Vector2(0,.45f),.05f,true);
+            bool lit=Pick("fire")==0;
+            if (lit)
+            {
+                Put(PrimitiveType.Sphere,Paint(0xff6a24,true),bowl.x,bowl.y+.26f,bowl.z,.42f,.08f,.42f);
+                Flames(bowl+Vector3.up*.26f,.62f,.55f);
+                Firelight(bowl+Vector3.up*.72f,1.25f,8);
+            }
+            Drift(bowl+new Vector3(-.3f,.4f,-.3f),new Vector3(.6f,1.5f,.6f),26,.012f,new Color(1.6f,.55f,.12f),new Vector2(0,.45f),.05f,true,lit);
             Soft(wood,0x6b5139,.98f,floor+.17f,.55f,.42f,.34f,.36f,.02f,12); Mug(paint,0xb8452f,new Vector3(.92f,floor+.34f,.5f)); Mug(paint,0xe3d9c4,new Vector3(1.05f,floor+.34f,.6f));
 
             Boat(Matrix4x4.TRS(new Vector3(3.55f,water+.02f,1.7f),Quaternion.Euler(0,9,2),Vector3.one));
             Cabin(-25,19);
 
-            Bake(.32f,new Vector3(.030f,.078f,.070f),new Vector3(.012f,.026f,.026f),new Vector3(-.5f,.55f,-.62f),new Vector3(.085f,.125f,.165f));
+            Bake(.32f,Vector3.Lerp(new Vector3(.028f,.038f,.058f),new Vector3(.030f,.078f,.070f),Curtains),Vector3.Lerp(new Vector3(.011f,.014f,.020f),new Vector3(.012f,.026f,.026f),Curtains),new Vector3(-.5f,.55f,-.62f),new Vector3(.085f,.125f,.165f));
 
             void Boat(Matrix4x4 m)
             {

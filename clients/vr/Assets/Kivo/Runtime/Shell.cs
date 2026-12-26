@@ -285,6 +285,7 @@ namespace Kivo.VR
             Vector3 min=Vector3.one*1e9f,max=-min;
             sunward=sunward.normalized;
             foreach (var b in batches) if (!b.Far) foreach (var p in b.At) { min=Vector3.Min(min,p); max=Vector3.Max(max,p); }
+            if (max.x<min.x) min=max=Vector3.zero;
             min-=Vector3.one*cell*2; max+=Vector3.one*cell*2;
             int nx=(int)((max.x-min.x)/cell)+1,ny=(int)((max.y-min.y)/cell)+1,nz=(int)((max.z-min.z)/cell)+1;
             var solid=new bool[nx*ny*nz];

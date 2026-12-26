@@ -17,12 +17,16 @@ namespace Kivo.VR
         readonly InputAction previous, next;
         bool latched, hovered, held, reportedClick;
         float repeatAt;
+        int repeats;
+        bool skimming;
         Vector3 restingAim;
         bool resting;
         string source;
         public bool Aiming { get; private set; }
         public bool Click { get; private set; }
+        public bool Used { get; private set; }
         public bool Primary => primary.WasPressedThisFrame();
+        public bool Down => held || primary.IsPressed();
 
         public Hand(bool left, Material material)
         {
@@ -120,7 +124,7 @@ namespace Kivo.VR
             dot.gameObject.SetActive(ray.enabled);
             if (Aiming)
             {
-                var hit = panel.Point(aim,Click,out var end);
+                var hit = panel.Point(aim,Click,held,this,out var end);
                 ray.SetPosition(0,aim.origin);
                 ray.SetPosition(1,end);
                 dot.position = end;
@@ -135,16 +139,36 @@ namespace Kivo.VR
                     Debug.Log($"KivoHands {node} first panel selection");
                 }
             }
-            else hovered = false;
+            else
+            {
+                hovered = false;
+                panel.Release(this);
+            }
             if (previous?.WasPressedThisFrame()==true) app.Step(-1);
             if (next?.WasPressedThisFrame()==true) app.Step(1);
             if (back.WasPressedThisFrame()) app.Back();
             if (grip.WasPressedThisFrame()) app.Center();
             Vector2 v = stick.ReadValue<Vector2>();
-            if (v.magnitude < .3f) latched = false;
-            if (v.magnitude < .72f || (latched && (!app.Browsing || Time.unscaledTime<repeatAt))) return;
+            Used = Click || Primary || back.WasPressedThisFrame() || grip.WasPressedThisFrame() || v.magnitude > .72f ||
+                previous?.WasPressedThisFrame()==true || next?.WasPressedThisFrame()==true;
+            if (v.magnitude < .3f)
+            {
+                latched = false;
+                repeats = 0;
+                if (skimming) { skimming = false; app.EndSkim(); }
+            }
+            // Holding sideways during a movie runs along the timeline. Volume moves one step a push.
+            bool along = Mathf.Abs(v.x) > Mathf.Abs(v.y);
+            bool steady = app.OnTransport ? along || skimming : app.Browsing;
+            if (v.magnitude < .72f || (latched && (!steady || Time.unscaledTime<repeatAt))) return;
             repeatAt=Time.unscaledTime+(latched?.19f:.42f);
             latched = true;
+            if (app.OnTransport && (along || skimming))
+            {
+                skimming = true;
+                if (along) app.Skim(v.x > 0 ? 1 : -1,repeats++);
+                return;
+            }
             if (node==XRNode.LeftHand && panel.Visible && !app.OnTransport)
             {
                 app.Navigate(v);

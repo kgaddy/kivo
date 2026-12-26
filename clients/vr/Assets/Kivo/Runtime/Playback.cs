@@ -14,15 +14,20 @@ namespace Kivo.VR
         Timeline timeline;
         int part, retries;
         float heartbeat, opened;
-        bool closed, reporting;
+        bool closed, reporting, unsaid, reconnected;
+        Selection request;
         long audioRestartPosition;
         bool audioRetried;
+        long? waiting; // Asked for while an earlier jump was still loading.
+        float asked;
+        bool precise, started;
         public bool RetryingAudio { get; private set; }
         public bool AudioBlocked { get; private set; }
         public bool WithoutAudio { get; private set; }
         public bool Playing => !closed && !Paused && !Loading && !AudioBlocked;
         public bool Paused { get; private set; }
         public bool Loading { get; private set; } = true;
+        public bool Begun { get; private set; } // Its first picture has shown.
         public bool Ended { get; private set; }
         public string Error { get; private set; }
         public long Position { get; private set; }
@@ -39,12 +44,35 @@ namespace Kivo.VR
             Volume = volume;
         }
 
-        public async Task Start(Selection choice, bool paused = false)
+        public async Task Start(Selection choice, bool paused = false, string saveForSeries = null, Task after = null)
         {
+            request = choice;
             Paused = paused;
-            try { await Attach(await api.Start(choice)); }
-            catch { Fail("Kivo couldn’t start this title. Check your connection and stream limit."); }
+            // The last play counts against the stream limit until it has stopped.
+            if (after != null) await Task.WhenAny(after, Task.Delay(5000));
+            if (closed) return;
+            try { await Attach(await api.Start(choice, saveForSeries)); }
+            catch (Exception e) { Fail(Reason(e)); }
         }
+
+        static string Reason(Exception e) => e switch
+        {
+            UnauthorizedAccessException => "Your session has ended. Sign in again.",
+            KivoProblem p => p.Code switch
+            {
+                "streamLimit" => "Stream limit reached for this account. Stop another stream and try again.",
+                "transcodeBusy" => "The server can’t start another transcode right now. Try again shortly.",
+                "transcodeFailed" => "The server couldn’t convert this video.",
+                "notPlayable" => "This can’t be played on this device.",
+                "noFallback" => "Can’t play on this device, even with transcoding.",
+                "playEnded" => p.Detail ?? "Playback was stopped.",
+                "notFound" => "This doesn’t exist, or you don’t have access to it.",
+                _ => "Something went wrong on the server."
+            },
+            System.Net.Http.HttpRequestException or OperationCanceledException =>
+                "Can’t reach the server. Check your connection and try again.",
+            _ => "Kivo couldn’t start this title."
+        };
 
         async Task Attach(JObject play)
         {
@@ -59,6 +87,7 @@ namespace Kivo.VR
         {
             try
             {
+                decoder?.Dispose();
                 decoder = create(WithoutAudio);
                 decoder.Volume(Volume);
                 Open(Position);
@@ -69,18 +98,19 @@ namespace Kivo.VR
         // Reuse the scoped play and its timeline. Re-encoding cannot repair a frozen AudioTrack.
         public void RestartAudio(bool withoutAudio)
         {
-            if (closed || (!AudioBlocked && !WithoutAudio)) return;
+            if (closed || Play == null || (!AudioBlocked && !WithoutAudio)) return;
             WithoutAudio = withoutAudio;
             AudioBlocked = false;
             audioRestartPosition = Position;
             audioRetried = RetryingAudio = !withoutAudio;
-            decoder?.Dispose();
             CreateDecoder();
             Report();
         }
 
         void Open(long time)
         {
+            waiting = null;
+            started = false;
             part = timeline.At(time);
             var source = timeline.Parts[part];
             opened = Time.unscaledTime;
@@ -88,12 +118,31 @@ namespace Kivo.VR
             decoder.Open(api.Resolve(source.url), time - source.start, Paused);
         }
 
-        public void Seek(long time)
+        // Position moves at once. Jumps asked for while one is loading add up,
+        // and only the last is fetched, so quick presses are never lost.
+        public void Seek(long time, bool exact = true)
         {
-            if (Loading || AudioBlocked || closed || Ended || Error != null) return;
+            if (decoder == null || timeline == null || AudioBlocked || closed || Ended || Error != null) return;
             Position = timeline.Clamp(time);
+            precise = exact;
+            if (Loading)
+            {
+                waiting = Position;
+                asked = Time.unscaledTime;
+            }
+            else Jump();
+        }
+
+        void Jump()
+        {
+            waiting = null;
             if (timeline.At(Position) != part) Open(Position);
-            else decoder.Seek(Position - timeline.Parts[part].start);
+            else
+            {
+                Loading = true;
+                opened = Time.unscaledTime;
+                decoder.Seek(Position - timeline.Parts[part].start, precise);
+            }
             Report();
         }
 
@@ -146,6 +195,11 @@ namespace Kivo.VR
                     Fallback();
                     return;
                 }
+                if (status == MediaState.Lost)
+                {
+                    Reconnect();
+                    return;
+                }
                 if (status == MediaState.Ended)
                 {
                     if (++part < timeline.Parts.Count)
@@ -176,9 +230,15 @@ namespace Kivo.VR
                         return;
                     }
                 }
-                if (status == MediaState.Ready)
+                if (status == MediaState.Ready) started = true;
+                if (waiting != null)
                 {
-                    Loading = false;
+                    if (started && Time.unscaledTime - asked >= .25f) Jump();
+                }
+                else if (status == MediaState.Ready)
+                {
+                    Loading = reconnected = false;
+                    Begun = true;
                     if (!Paused) RetryingAudio = false;
                     Position = timeline.Clamp(timeline.Parts[part].start + decoder.Position);
                     if (Position - audioRestartPosition >= 10000) audioRetried = false;
@@ -190,30 +250,78 @@ namespace Kivo.VR
 
         async void Report()
         {
-            if (Id == null || reporting || closed || Error != null) return;
+            if (Id == null || closed || Error != null) return;
+            if (reporting) { unsaid = true; return; }
             reporting = true;
+            unsaid = false;
             heartbeat = Time.unscaledTime + 10;
             var id = Id;
-            try { await api.Heartbeat(id, Position, Paused || AudioBlocked ? "paused" : Loading ? "buffering" : "playing"); }
-            catch (UnauthorizedAccessException) { if (id == Id) Fail("Your session expired."); }
+            try { await api.Heartbeat(id, Position, Doing); }
+            catch (UnauthorizedAccessException e) { if (id == Id) Fail(Reason(e)); }
+            catch (KivoProblem e) when (e.Status == 410) { if (id == Id) Fail(Reason(e)); }
+            catch (KivoProblem e) when (e.Status == 404)
+            {
+                // With the sound blocked nothing plays, and Retry audio finds the play gone.
+                if (id == Id && !AudioBlocked) Recover(_ => Again());
+            }
             catch (System.Net.Http.HttpRequestException) { heartbeat = Time.unscaledTime + 3; }
             catch (OperationCanceledException) { }
             finally { reporting = false; }
+            if (unsaid) Report();
         }
 
-        async void Fallback()
+        string Doing => Paused || AudioBlocked ? "paused" : Loading ? "buffering" : "playing";
+
+        void Fallback()
         {
-            if (++retries > 2) { Fail("This video couldn’t be decoded."); return; }
-            Loading = true;
-            decoder.Dispose();
-            decoder = null;
-            var previous = Id;
-            Play = null;
-            try { await Attach(await api.Fallback(previous, Position)); }
-            catch
+            if (++retries > 2) { Fail("Can’t play on this device, even with transcoding."); return; }
+            Recover(last => api.Fallback((string)last["id"], Position));
+        }
+
+        // The connection dropped, not the video: check the play is still there and open it
+        // again where it was. Once, until a picture shows.
+        void Reconnect()
+        {
+            if (reconnected) { Fail(Reason(new System.Net.Http.HttpRequestException())); return; }
+            reconnected = true;
+            Recover(async last =>
             {
-                try { await api.Stop(previous, Position); } catch { }
-                Fail("Kivo couldn’t convert this video.");
+                await api.Heartbeat((string)last["id"], Position, Paused ? "paused" : "buffering");
+                last["startMs"] = Position;
+                return last;
+            });
+        }
+
+        // The server no longer knows the play, after a restart or a long sleep.
+        Task<JObject> Again() => api.Start(new Selection
+        {
+            workId = request.workId, versionId = (string)lost["versionId"], positionMs = Position,
+            audioTrackId = request.audioTrackId, subtitleTrackId = request.subtitleTrackId
+        });
+
+        JObject lost; // The play being recovered.
+
+        // Keeps the place and the pause while the server answers with a play to go on with.
+        async void Recover(Func<JObject, Task<JObject>> ask)
+        {
+            Loading = true;
+            waiting = null;
+            decoder?.Dispose();
+            decoder = null;
+            lost = Play;
+            Play = null;
+            try
+            {
+                JObject next;
+                try { next = await ask(lost); }
+                catch (KivoProblem e) when (e.Status == 404 && !closed) { next = await Again(); }
+                await Attach(next);
+            }
+            catch (Exception e)
+            {
+                if (closed) { try { await api.Stop((string)lost["id"], Position); } catch { } return; }
+                Play = lost;
+                Fail(Reason(e));
             }
         }
 
@@ -223,9 +331,11 @@ namespace Kivo.VR
             _ = Close();
         }
 
-        public async Task Close()
+        Task closing;
+        public Task Close() => closing ??= Stop();
+
+        async Task Stop()
         {
-            if (closed) return;
             closed = true;
             decoder?.Dispose();
             decoder = null;

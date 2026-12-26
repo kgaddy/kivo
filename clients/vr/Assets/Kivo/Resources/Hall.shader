@@ -2,9 +2,11 @@ Shader "Kivo/Hall" {
  Properties {
     _Look("Mottle, film light, polish, sheen",Vector)=(.2,1,0,0)
     _Feel("Metal, pattern, roughness",Vector)=(0,0,2,0)
+    [HideInInspector] _Cull("Cull",Float)=2
  }
  SubShader {
     Pass {
+        Cull [_Cull]
         CGPROGRAM
         #pragma vertex vert
         #pragma fragment frag

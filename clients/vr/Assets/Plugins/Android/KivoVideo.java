@@ -14,14 +14,18 @@ import android.util.Log;
 import android.view.Surface;
 import androidx.media3.common.*;
 import androidx.media3.common.util.StuckPlayerException;
+import androidx.media3.datasource.HttpDataSource;
+import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.SeekParameters;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import static android.opengl.EGL14.*;
 import static android.opengl.GLES20.*;
 import static android.opengl.GLES11Ext.GL_TEXTURE_EXTERNAL_OES;
@@ -41,12 +45,19 @@ public final class KivoVideo implements Player.Listener {
     private FloatBuffer vertices;
     private int width, height;
     // Keep in sync with MediaState in MpvDecoder.cs.
-    private static final int OPENING=0, READY=1, ENDED=2, FAILED=3, AUDIO_STALLED=4, TIMED_OUT=5, OUTPUT_BLOCKED=6;
+    private static final int OPENING=0, READY=1, ENDED=2, FAILED=3, AUDIO_STALLED=4, TIMED_OUT=5, OUTPUT_BLOCKED=6, LOST=7;
     private LeptonOutput output;
     private volatile int state;
     private boolean audioSelected, advancing;
+    private long movedAt; // When the clock last moved. A single still check isn't buffering.
     private volatile long position;
     private volatile boolean closed;
+    // The newest jump asked for, and the one the player has taken up. Until they match,
+    // callers see the place they asked for and not where the player still is.
+    private final AtomicInteger asked = new AtomicInteger();
+    private volatile int taken;
+    private volatile long target;
+    private long jumpedAt;
     private boolean firstFrame;
     private ByteBuffer writable, pending, reading;
     private int frameWidth, frameHeight;
@@ -74,6 +85,8 @@ public final class KivoVideo implements Player.Listener {
                 setupSurface();
                 player = new ExoPlayer.Builder(app)
                         .setRenderersFactory(new DefaultRenderersFactory(app).setEnableDecoderFallback(true))
+                        // Keep what just played, so a short skip back needs no download.
+                        .setLoadControl(new DefaultLoadControl.Builder().setBackBuffer(20000,true).build())
                         .setStuckPlayingDetectionTimeoutMs(4000)
                         .setLooper(worker.getLooper()).build();
                 // Volume zero still uses AudioTrack as the playback clock.
@@ -92,6 +105,7 @@ public final class KivoVideo implements Player.Listener {
                         if (closed || player == null || state >= ENDED) return;
                         long next = player.getCurrentPosition();
                         advancing = player.isPlaying() && next > position;
+                        if (advancing) movedAt = SystemClock.elapsedRealtime();
                         position = next;
                         if (output != null && !output.moved() && output.stalled()
                                 && audioSelected && player.isPlaying() && !advancing) {
@@ -127,8 +141,12 @@ public final class KivoVideo implements Player.Listener {
             if (output != null && !output.moved() && output.stalled()) { blocked(); return; }
             Log.w("KivoVideo","Audio output stalled " + e.getErrorCodeName());
             state = AUDIO_STALLED;
-        } else if (e.errorCode == PlaybackException.ERROR_CODE_TIMEOUT ||
-                e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT) {
+        } else if (e.errorCode >= 2000 && e.errorCode < 3000 && !(cause instanceof HttpDataSource.InvalidResponseCodeException
+                && ((HttpDataSource.InvalidResponseCodeException)cause).responseCode == 500)) {
+            // The connection and not the video. A 500 is the server saying the transcode failed.
+            Log.w("KivoVideo","Connection lost " + e.getErrorCodeName());
+            state = LOST;
+        } else if (e.errorCode == PlaybackException.ERROR_CODE_TIMEOUT) {
             Log.w("KivoVideo","Playback timeout " + e.getErrorCodeName());
             state = TIMED_OUT;
         } else fail(e.getErrorCodeName());
@@ -148,12 +166,32 @@ public final class KivoVideo implements Player.Listener {
     private void updateState() {
         if (closed || state >= ENDED) return;
         boolean ready = player.getPlaybackState() == Player.STATE_READY;
-        state = firstFrame && ready && (!player.getPlayWhenReady() || advancing) ? READY : OPENING;
+        state = firstFrame && ready && (!player.getPlayWhenReady() || SystemClock.elapsedRealtime() - movedAt < 500) ? READY : OPENING;
     }
-    public int state() { return state; }
-    public long position() { return position; }
-    public void seek(long ms) { worker.post(() -> { if (player != null) { advancing=false; position=ms; player.seekTo(ms); updateState(); } }); }
-    public void pause(boolean paused) { worker.post(() -> { if (player != null) { advancing=false; player.setPlayWhenReady(!paused); updateState(); } }); }
+    private boolean jumping() { return asked.get() != taken; }
+    public int state() { return state < ENDED && jumping() ? OPENING : state; }
+    public long position() { return jumping() ? target : position; }
+    /** Jumps to the exact frame, or to the nearest keyframe, which shows sooner. */
+    public void seek(long ms, boolean exact) {
+        target = ms;
+        int ticket = asked.incrementAndGet();
+        worker.post(() -> {
+            if (player == null || ticket != asked.get()) return;
+            movedAt = 0;
+            position = ms;
+            jumpedAt = SystemClock.elapsedRealtime();
+            player.setSeekParameters(exact ? SeekParameters.EXACT : SeekParameters.CLOSEST_SYNC);
+            player.seekTo(ms);
+            updateState();
+            taken = ticket;
+        });
+    }
+    public void onRenderedFirstFrame() {
+        if (jumpedAt == 0) return;
+        Log.i("KivoVideo","Jump showed a frame after " + (SystemClock.elapsedRealtime()-jumpedAt) + " ms");
+        jumpedAt = 0;
+    }
+    public void pause(boolean paused) { worker.post(() -> { if (player != null) { movedAt=0; player.setPlayWhenReady(!paused); updateState(); } }); }
     public void volume(float level) { worker.post(() -> { if (player != null) player.setVolume(level); }); }
 
     // The current buffer belongs to Unity until it asks for the next frame.
@@ -227,7 +265,7 @@ public final class KivoVideo implements Player.Listener {
         glAttachShader(program,shader(GL_VERTEX_SHADER,
             "attribute vec2 p; varying vec2 uv; uniform mat4 m; void main(){gl_Position=vec4(p,0.,1.); uv=(m*vec4(p*.5+.5,0.,1.)).xy;}"));
         glAttachShader(program,shader(GL_FRAGMENT_SHADER,
-            "#extension GL_OES_EGL_image_external : require\nprecision mediump float; varying vec2 uv; uniform samplerExternalOES video; void main(){gl_FragColor=texture2D(video,uv);}"));
+            "#extension GL_OES_EGL_image_external : require\nprecision highp float; varying vec2 uv; uniform samplerExternalOES video; void main(){gl_FragColor=texture2D(video,uv);}"));
         glLinkProgram(program);
         glGetProgramiv(program,GL_LINK_STATUS,count,0);
         if (count[0] == 0) throw new IllegalStateException("Video program");

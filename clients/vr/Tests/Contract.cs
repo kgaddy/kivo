@@ -107,6 +107,8 @@ sealed class Contract : HttpMessageHandler
     static async Task Main()
     {
         await PlaybackChecks.Run();
+        await RecoveryChecks.Run();
+        UpNextChecks.Run();
         await CheckLink();
         var mock=new Contract();
         using var api=new KivoApi("https://media.example",handler:mock);
@@ -134,7 +136,8 @@ sealed class Contract : HttpMessageHandler
         choice.versionId="version";
         choice.audioTrackId="audio";
         choice.subtitleTrackId="off";
-        await api.Start(choice);
+        await api.Start(choice,"audio");
+        Expect((string)mock.body["saveForSeries"]?[0]=="audio","Remember a track for the series");
         Expect((long)mock.body["positionMs"]==0 && (string)mock.body["subtitleTrackId"]=="off","Explicit restart");
         mock.Next("PATCH","plays/session");
         await api.Heartbeat("session",12654,"paused");

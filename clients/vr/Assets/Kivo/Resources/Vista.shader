@@ -1,5 +1,5 @@
 Shader "Kivo/Vista" {
- Properties { _Kind("Winter, lake, dusk, space",Float)=0 _Water("Water level",Float)=-1.6 }
+ Properties { _Kind("Winter, lake, dusk, space",Float)=0 _Water("Water level",Float)=-1.6 _Aurora("Strength of the lights",Float)=1 }
  SubShader {
     Tags { "Queue"="Geometry+400" }
     Cull Front ZWrite Off
@@ -24,7 +24,7 @@ Shader "Kivo/Vista" {
             o.eye=mul(unity_WorldToObject,float4(_WorldSpaceCameraPos,1)).xyz;
             return o;
         }
-        float _Kind,_Water;
+        float _Kind,_Water,_Aurora;
         // Quiet around the picture; colour gathers to the sides, overhead and behind.
         float away(float3 d) { return smoothstep(.10,.95,1-d.z); }
 
@@ -110,7 +110,7 @@ Shader "Kivo/Vista" {
             float2 h=normalize(d.xz);
             float3 low=lerp(float3(.016,.038,.060),float3(.026,.060,.078),smoothstep(.2,1.4,1-h.y));
             float3 c=lerp(low,float3(.0050,.0070,.0240),smoothstep(0,.6,d.y));
-            c+=aurora(d);
+            if (_Aurora>0) c+=aurora(d)*_Aurora;
             c+=sparse(d,pixel)*.75*smoothstep(.12,.45,d.y);
             // The valley opens ahead, so the ground beside the picture stays low and even.
             float open=lerp(1,.30,smoothstep(.45,.98,h.y));
