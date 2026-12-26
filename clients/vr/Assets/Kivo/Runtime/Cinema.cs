@@ -151,7 +151,8 @@ namespace Kivo.VR
         public void Navigate(Vector2 v)
         {
             var dir=Mathf.Abs(v.x)>Mathf.Abs(v.y)?new Vector2(Mathf.Sign(v.x),0):new Vector2(0,-Mathf.Sign(v.y));
-            if (!panel.Navigate(dir,false) && dir.y!=0) scroll?.Invoke(dir.y>0?1:-1);
+            if (dir.x!=0 && along?.Invoke((int)dir.x)==true) panel.Navigate(Vector2.zero,false);
+            else if (!panel.Navigate(dir,false) && dir.y!=0) scroll?.Invoke(dir.y>0?1:-1);
         }
 
         void HeadPointer()
@@ -268,6 +269,7 @@ namespace Kivo.VR
             scroll = null;
             resetHover = null;
             prev = next = null;
+            along = null;
             redraw = reload;
             editField = null;
             transport = false;

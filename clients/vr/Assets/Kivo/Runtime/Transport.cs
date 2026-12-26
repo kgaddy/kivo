@@ -56,12 +56,15 @@ namespace Kivo.VR
 #endif
         }
 
-        void Watch(JObject work,Selection choice)
+        Action<string> leaveTo; // Shows the page for the movie being left, given its id.
+
+        void Watch(JObject work,Selection choice,Action<string> leave)
         {
+            leaveTo = leave;
             movie = work;
             selection = choice;
             sheet = null;
-            returnTo = ()=>Detail(choice.workId);
+            returnTo = ()=>leave(choice.workId);
             scrub = null;
             changes++;
             upNext.Reset();
@@ -425,7 +428,7 @@ namespace Kivo.VR
         {
             var known=(string)upcoming?["id"]==id ? upcoming : null;
             LeaveMovie();
-            void Start(JObject work) => Watch(work,new Selection { workId=id });
+            void Start(JObject work) => Watch(work,new Selection { workId=id },leaveTo);
             if (known!=null) { Start(known); return; }
             history.Push(returnTo);
             void Load() => Read(Load,"works/"+id,work=>{ history.Pop(); Start(work); });

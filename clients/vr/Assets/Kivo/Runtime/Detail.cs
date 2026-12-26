@@ -11,16 +11,19 @@ namespace Kivo.VR
 {
     public sealed partial class Cinema
     {
-        void Detail(string id) => Read(()=>Detail(id),"works/"+id,work=>TitlePage(work,new Selection {workId=id}));
-
-        void TitlePage(JObject work,Selection choice)
+        // An episode reached from its show's page goes back there for the others.
+        void Detail(string id,bool fromShow=false) => Read(()=>Detail(id,fromShow),"works/"+id,work=>
         {
-            string id=choice.workId;
-            Begin(()=>TitlePage(work,choice));
-            Rail();
-            var art=panel.Art(464,0,976,Height);
-            var fallback=panel.Label("",500,0,900,Height);
-            Fill(art,fallback,work,()=>true,true,true);
+            if ((string)work["kind"]=="series") ShowPage(new Show { Work=work,Id=id,Read=changes });
+            else if (work["season"]?["seriesId"] is JToken show) OpenShow((string)show,id);
+            else TitlePage(work,new Selection {workId=id},fromShow);
+        });
+
+        // The title's picture, fading into the page on the left, and below when it stops short.
+        void Backdrop(JObject work,int height)
+        {
+            var art=panel.Art(464,0,976,height);
+            Fill(art,panel.Label("",500,0,900,height),work,()=>true,true,true);
             if (!symbols.TryGetValue("Fade",out var gradient))
             {
                 gradient=new Texture2D(256,1,TextureFormat.RGBA32,false) {wrapMode=TextureWrapMode.Clamp};
@@ -33,9 +36,31 @@ namespace Kivo.VR
                 gradient.Apply(false,true);
                 symbols["Fade"]=gradient;
             }
-            var fade=panel.Art(464,0,976,Height);
-            fade.texture=gradient;
-            fade.enabled=true;
+            void Fade(float x,float y,float w,float h,float turn)
+            {
+                var fade=panel.Art(x,y,w,h);
+                fade.texture=gradient;
+                fade.enabled=true;
+                fade.rectTransform.localRotation=Quaternion.Euler(0,0,turn);
+            }
+            Fade(464,0,976,height,0);
+            // Turned a quarter, the same fade runs up from the lower edge.
+            if (height<Height) Fade(464,height,height,976,90);
+        }
+
+        void MoreButton(int x,int y,params (string,bool,Action)[] rows)
+        {
+            panel.Area(x,y,162,82,Tile,_=>Menu(x,y+90,320,rows));
+            Icon("More",x+18,y+25,32,Color.white);
+            panel.Label("More",x+62,y+2,96,78,31,bold:true);
+        }
+
+        void TitlePage(JObject work,Selection choice,bool fromShow=false)
+        {
+            string id=choice.workId;
+            Begin(()=>TitlePage(work,choice,fromShow));
+            Rail();
+            Backdrop(work,Height);
             int beside=Top(null);
             if (work["episode"]?["seriesTitle"]!=null)
                 panel.Label((string)work["episode"]["seriesTitle"],beside,24,747,72,31,Muted);
@@ -51,39 +76,31 @@ namespace Kivo.VR
                 minutes==0?null:minutes<60?$"{minutes} min":$"{minutes/60} h {minutes%60} min",
                 string.Join(", ",work["genres"].Take(2))};
             panel.Label(string.Join("   ·   ",meta.Where(m=>!string.IsNullOrEmpty(m))),46,243,826,57,30,Muted);
-            bool series=(string)work["kind"] is "series" or "season";
             void Play(bool restart)
             {
                 Watch(work,new Selection { workId=id,versionId=choice.versionId,audioTrackId=choice.audioTrackId,
-                    subtitleTrackId=choice.subtitleTrackId,positionMs=restart?0L:null });
+                    subtitleTrackId=choice.subtitleTrackId,positionMs=restart?0L:null },now=>Detail(now,fromShow));
             }
-            if (series) panel.Button((string)work["kind"]=="series"?"Seasons":"Episodes",46,320,276,()=>Push(()=>Children(id,Title(work))),true,82);
-            else if ((bool)work["available"] && version!=null)
+            if ((bool)work["available"] && version!=null)
                 panel.Button(resume>0?"Resume "+Clock(resume):"Play",46,320,276,()=>Play(false),true,82);
             else panel.Label("Unavailable",46,320,276,82,31,Muted);
             int next=333;
-            if (work["episode"]?["nextId"] is JToken nextId)
+            if (work["episode"]?["seriesId"] is JToken show)
             {
-                panel.Button("Next episode",next,320,236,()=>Push(()=>Detail((string)nextId)),false,82);
+                panel.Button("All episodes",next,320,236,()=>
+                {
+                    if (fromShow) Back();
+                    else Push(()=>OpenShow((string)show,(string)work["episode"]["seasonId"],id));
+                },false,82);
                 next+=247;
             }
             WatchlistButton(work,id,next,320);
             next+=243;
-            if (!series)
-            {
-                WatchedButton(work,choice,next,320);
-                next+=225;
-            }
-            int more=next;
-            panel.Area(more,320,162,82,Tile,_=>
-            {
-                var rows=new List<(string,bool,Action)>();
-                if (resume>0 && version!=null) rows.Add(("Start over",false,()=>Play(true)));
-                rows.Add(("Add to a list",false,()=>Push(()=>EditLists(work,choice))));
-                Menu(more,410,320,rows.ToArray());
-            });
-            Icon("More",more+18,345,32,Color.white);
-            panel.Label("More",more+62,322,96,78,31,bold:true);
+            WatchedButton(work,choice,next,320,fromShow);
+            var rows=new List<(string,bool,Action)>();
+            if (resume>0 && version!=null) rows.Add(("Start over",false,()=>Play(true)));
+            rows.Add(("Add to a list",false,()=>Push(()=>EditLists(work,choice))));
+            MoreButton(next+225,320,rows.ToArray());
             if (resume>0 && version!=null)
             {
                 panel.Box(46,415,276,6,Tile);
@@ -208,7 +225,7 @@ namespace Kivo.VR
         }
 
         // Checked at once, like Watchlist. Either way the server forgets the resume point.
-        void WatchedButton(JObject work,Selection choice,int x,int y)
+        void WatchedButton(JObject work,Selection choice,int x,int y,bool fromShow)
         {
             string id=choice.workId;
             RawImage check=null;
@@ -235,7 +252,7 @@ namespace Kivo.VR
                     changes++;
                     bool resumed=((long?)work["userState"]?["positionMs"]??0)>0;
                     work["userState"]=state;
-                    if (resumed && !cancel.IsCancellationRequested) TitlePage(work,choice);
+                    if (resumed && !cancel.IsCancellationRequested) TitlePage(work,choice,fromShow);
                 }
                 catch (UnauthorizedAccessException) { if (!cancel.IsCancellationRequested) ForgetSession(); }
                 catch

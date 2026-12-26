@@ -239,6 +239,8 @@ namespace Kivo.VR
         }
         public void Last(Image element) => last=element;
 
+        public bool Focused(Image element) => Navigating && Live(focus) && focus.background==element;
+
         static bool Live(Target t) => t!=null && t.background && t.background.isActiveAndEnabled;
 
         // True when it moved the focus or pressed something.
@@ -281,6 +283,9 @@ namespace Kivo.VR
                 float cross=Mathf.Abs(v.x*dir.y-v.y*dir.x);
                 if (dir.y!=0 && t.side!=focus.side) continue;
                 if (dir.x!=0 && cross>Mathf.Max(focus.rect.height,t.rect.height)*.65f && t.side==focus.side) continue;
+                // Up and down go to what lies over or under the focus, however wide either is.
+                if (dir.y!=0 && t.side==focus.side)
+                    cross=Mathf.Max(0,Mathf.Abs(v.x)-(t.rect.width+focus.rect.width)/2)+cross*.1f;
                 float cost=along+cross*3;
                 if (cost<score) { score=cost; best=t; }
             }

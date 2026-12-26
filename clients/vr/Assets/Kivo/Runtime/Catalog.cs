@@ -222,15 +222,15 @@ namespace Kivo.VR
         }
 
         Action resetHover;
-        static string ShortTitle(Text label,string title)
+        static string ShortTitle(Text label,string title,int size=21,int most=24)
         {
             var settings=label.GetGenerationSettings(Vector2.zero);
             settings.resizeTextForBestFit=false;
-            settings.fontSize=21;
+            settings.fontSize=size;
             float max=label.rectTransform.rect.width*label.pixelsPerUnit;
             var layout=label.cachedTextGeneratorForLayout;
             if (layout.GetPreferredWidth(title,settings)<=max) return title;
-            int end=Math.Min(title.Length,24);
+            int end=Math.Min(title.Length,most);
             while (end>1 && layout.GetPreferredWidth(title.Substring(0,end)+"…",settings)>max) end--;
             if (char.IsHighSurrogate(title[end-1])) end--;
             return title.Substring(0,end).TrimEnd()+"…";

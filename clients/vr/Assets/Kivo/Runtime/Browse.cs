@@ -278,10 +278,5 @@ namespace Kivo.VR
             if (i==0) Empty("No lists yet");
             Paging(offset,10,offset+10<items.Count,n=>Options(title,items,n));
         }
-
-        void Children(string id,string title) => ShowGrid(new Catalog(title,Array.Empty<JToken>())
-        {
-            Fetch=(_,cancel)=>api.Send("GET",$"works/{id}/children",null,cancel)
-        });
     }
 }
