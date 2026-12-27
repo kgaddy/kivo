@@ -22,7 +22,6 @@ namespace Kivo.VR
         readonly float distance;
         Light fire;
         float dim=-1;
-        public bool Blackout { get; set; }
         Place place => All[environment];
 
         float R() => (float)random.NextDouble();
@@ -42,8 +41,6 @@ namespace Kivo.VR
             frame = Dynamic(PrimitiveType.Cube,Paint(0x090910));
             place.Build(this);
             Finish();
-            if (place.Curved)
-                screen.GetComponent<MeshFilter>().sharedMesh=frame.GetComponent<MeshFilter>().sharedMesh=Curve(1.5f);
             foreach (var pair in groups)
             {
                 var mesh=Own(new Mesh {indexFormat=IndexFormat.UInt32});
@@ -139,9 +136,8 @@ namespace Kivo.VR
             RenderSettings.ambientSkyColor=Hex(0x9caecd)*dim;
             foreach (var (lamp,power) in lights)
                 lamp.intensity=power*dim*(lamp==fire?.93f+.12f*Mathf.Sin(t*11)+.08f*Mathf.Sin(t*7):1);
-            scenery.gameObject.SetActive(!Blackout);
             screen.gameObject.SetActive(image);
-            frame.gameObject.SetActive(!Blackout && (image || place.FrameWhenIdle));
+            frame.gameObject.SetActive(!place.Dark && (image || place.FrameWhenIdle));
             surface.mainTexture=image;
             Spill(image,first);
             float width=place.Width*Mathf.Min(scale,place.LargestScale);
@@ -155,7 +151,7 @@ namespace Kivo.VR
             screen.localScale=new Vector3(w,h,1);
             Shader.SetGlobalVector("_ScreenShape",new Vector4(y,distance,w,h));
             frame.localPosition=screen.localPosition+Vector3.forward*.065f;
-            frame.localScale=place.Curved ? new Vector3(w+.4f,h+.4f,1) : new Vector3(w+.125f,h+.125f,.11f);
+            frame.localScale=new Vector3(w+.125f,h+.125f,.11f);
         }
 
         public void Dispose()

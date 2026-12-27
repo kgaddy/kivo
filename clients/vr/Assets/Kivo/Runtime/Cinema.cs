@@ -483,7 +483,7 @@ namespace Kivo.VR
             void Key(string label,int left,int top,int width,Action act,bool on=false)
             {
                 panel.Area(left,top,width,search?100:104,on?Accent:Tile,_=>act());
-                panel.Label(label,left+4,top,width-8,search?100:104,label.Length==1?42:29,on?Ink:Color.white,TextAnchor.MiddleCenter,true);
+                panel.Label(label,left+4,top,width-8,search?100:104,label.Length==1?42:search?26:29,on?Ink:Color.white,TextAnchor.MiddleCenter,true);
             }
             var rows = punctuation
                 ? shift && !search ? new[] { "1234567890", "[]{}%^*+=\\", "|~<>`" } : new[] { "1234567890", "-/:;()$&@\"", ".,?!'_#" }

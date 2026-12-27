@@ -20,9 +20,8 @@ namespace Kivo.VR
             Pad(0xb9c6d8,new Vector3(-7.72f,-1.17f,.45f),new Vector3(1.86f,.26f,10.1f),.12f);
             Pad(0xb9c6d8,new Vector3(0,-1.17f,-5.5f),new Vector3(17,.26f,1.9f),.12f);
             var flake=new Color(.34f,.39f,.47f);
-            bool falling=Pick("snow")==0;
-            Drift(new Vector3(-15,-2.4f,-7),new Vector3(7.6f,7.4f,16),1100,.034f,flake,new Vector2(.05f,-.36f),.10f,false,falling);
-            Drift(new Vector3(-9,-2.4f,-13),new Vector3(17,7.4f,6.6f),760,.034f,flake,new Vector2(.05f,-.36f),.10f,false,falling);
+            Drift(new Vector3(-15,-2.4f,-7),new Vector3(7.6f,7.4f,16),1100,.034f,flake,new Vector2(.05f,-.36f),.10f,false);
+            Drift(new Vector3(-9,-2.4f,-13),new Vector3(17,7.4f,6.6f),760,.034f,flake,new Vector2(.05f,-.36f),.10f,false);
         }
 
         // Your planet with rings, and one small moon. The planet's night side faces the picture.

@@ -94,9 +94,9 @@ namespace Kivo.VR
             }
         }
 
-        void Hearth(bool winter=false)
+        void Hearth()
         {
-            bool lit=Pick("fire")==0;
+            bool lit=Pick("fire")==0,winter=Pick("time")==2;
             if (Pick("time")==1) Dome("Night");
             else Put(PrimitiveType.Sphere,Own(new Material(Resources.Load<Shader>(winter?"Vista":"Dusk"))),0,0,0,200,200,200);
             for (int i=-21;i<=21;i++)

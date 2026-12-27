@@ -45,7 +45,7 @@ namespace Kivo.VR
                 Slab(range,0x2a2322,x,y+.4f,z,1.5f,1.3f,1.3f); Slab(caps,0xe4ecf6,x,y+1.15f,z,1.8f,.3f,1.6f);
                 Put(PrimitiveType.Cube,Paint(0xffbe6a,true),x,y+.6f,z-.7f,.5f,.36f,.05f);
             }
-            Drift(new Vector3(-16,-5,front+.5f),new Vector3(32,18,20),1500,.055f,new Color(.40f,.45f,.56f),new Vector2(.12f,-.62f),.16f,false,Pick("snow")==0);
+            Drift(new Vector3(-16,-5,front+.5f),new Vector3(32,18,20),1500,.1f,new Color(.40f,.45f,.56f),new Vector2(.12f,-.62f),.16f,false,Pick("snow")==0);
 
             // Shell.
             var inside=new Vector3(0,1,1);
@@ -69,12 +69,11 @@ namespace Kivo.VR
                 void Upright(float from,float to) => Board(pine,tone,new Vector3(x-half/62,floor+from,back),new Vector3(0,to-from,0),new Vector3(half*2/62,0,0),inside,12);
                 if (x>1.55f && x<3.25f) { Upright(0,.95f); Upright(2.15f,h); } else Upright(0,h);
             }
-            // Glass gable: slim steel bars and a deep sill with snow against it.
+            // Glass gable of slim steel bars.
             for (int i=-3;i<=3;i++)
                 Beam(iron,0x191a1d,new Vector3(i*1.9f,floor,front),new Vector3(i*1.9f,floor+rise*(1-Mathf.Abs(i*1.9f)/half),front),Vector3.forward,.075f,.12f,12);
             foreach (float y in new[]{floor+.06f,.7f,2.6f,4.5f,6.3f})
                 Beam(iron,0x191a1d,new Vector3(-Wide(y),y,front),new Vector3(Wide(y),y,front),Vector3.up,.12f,.075f,20);
-            for (int i=-8;i<=8;i++) Soft(snow,0xe4ecf6,i*.88f,floor+.02f+.05f*Mathf.Sin(i*1.9f),front+.34f,1.05f,.34f+.12f*Mathf.Sin(i*2.7f),.5f,.13f);
 
             Fireplace(new Vector3(-4.75f,floor,4.5f));
 
@@ -126,6 +125,18 @@ namespace Kivo.VR
             foreach (int s in new[]{-1,1}) Beam(pine,0x4d3220,new Vector3(s*2.9f,floor,-1.62f),new Vector3(s*2.9f,loft-.2f,-1.62f),Vector3.forward,.2f,.2f,10);
 
             Entrance(pine,polished,wool,knit,iron,clay,floor,back,loft);
+
+            // One bank of snow against the glass: a rounded face from the ground up, rolling away
+            // and dropping out of sight behind. It is deeper toward the corners, and lit by the sky alone.
+            Sheet(caps,96,26,(u,v)=>
+            {
+                float x=(u*2-1)*half,side=Mathf.Abs(x)/half,away=Mathf.Max(0,(v-.4f)/.6f);
+                float deep=.40f+.42f*side*side+.26f*(Mathf.PerlinNoise(x*.5f+30,2)-.5f);
+                float turn=Mathf.Min(1,v/.4f)*Mathf.PI/2;
+                float roll=.3f*(Mathf.PerlinNoise(x*.45f+7,away*2.4f+5)-Mathf.PerlinNoise(x*.45f+7,5))+.22f*away-2.6f*away*away*away;
+                return new Vector3(x,floor-.1f+deep*Mathf.Sin(turn)+roll,front+.07f+.42f*(1-Mathf.Cos(turn))+3.4f*away);
+            },0xe4ecf6,new Vector3(0,9,0));
+            Drift(new Vector3(-9,-2.4f,front+.35f),new Vector3(18,11,5),1300,.05f,new Color(.44f,.49f,.59f),new Vector2(.10f,-.55f),.14f,false,Pick("snow")==0);
 
             Bake(.24f,new Vector3(.034f,.036f,.052f),new Vector3(.046f,.030f,.020f),new Vector3(.44f,.62f,.78f),new Vector3(.17f,.22f,.36f));
 

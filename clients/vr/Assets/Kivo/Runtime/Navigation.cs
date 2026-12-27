@@ -75,6 +75,7 @@ namespace Kivo.VR
                     case "Exit": Path(5,5,19,19); Path(19,5,5,19); break;
                     case "Check": Path(4,13,9,18,20,6); break;
                     case "Back": Path(15,5,8,12,15,19); break;
+                    case "Forth": Path(9,5,16,12,9,19); break;
                     case "Down": Path(5,9,12,16,19,9); break;
                     case "Sort": Path(7,4,7,20); Path(3,16,7,20,11,16); Path(14,6,22,6); Path(14,12,20,12); Path(14,18,17,18); break;
                     case "More": for(int k=5;k<=19;k+=7) Circle(k,12,1); break;

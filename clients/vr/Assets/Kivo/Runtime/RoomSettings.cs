@@ -8,7 +8,7 @@ namespace Kivo.VR
     // The same four parts make up the Room page and the list above the movie's controls.
     public sealed partial class Cinema
     {
-        static readonly string[] Parts={"Rooms","Seat","Screen","Scene"};
+        string[] Parts => Rooms.All[scene].Dark ? new[]{"Rooms","Seat","Screen"} : new[]{"Rooms","Seat","Screen","Scene"};
         string part="Rooms", tab;
         int roomRow;
 
@@ -16,7 +16,8 @@ namespace Kivo.VR
         {
             tab=Rooms.All[scene].Tab;
             roomRow=-1;
-            scale=Mathf.Min(Rooms.All[scene].LargestScale,PlayerPrefs.GetFloat("scale."+RoomId,PlayerPrefs.GetFloat("scale",1)));
+            if (!Parts.Contains(part)) part="Seat";
+            scale=Mathf.Clamp(Mathf.Round(PlayerPrefs.GetFloat("scale."+RoomId,PlayerPrefs.GetFloat("scale",1))*20)/20,.65f,Rooms.All[scene].LargestScale);
             lift=PlayerPrefs.GetFloat("lift."+RoomId,PlayerPrefs.GetFloat("lift",0));
             lights=PlayerPrefs.GetFloat("lights."+RoomId,PlayerPrefs.GetFloat("lights",.65f));
             giant=PlayerPrefs.GetInt("theater.giant",0)==1;
@@ -86,12 +87,10 @@ namespace Kivo.VR
             for (int i=roomRow*across;i<Mathf.Min(rooms.Count,(roomRow+rows)*across);i++)
             {
                 int index=rooms[i],left=x+i%across*(tile+gap),top=y+(i/across-roomRow)*(tall+gap);
-                bool active=scene==index && !room.Blackout;
+                bool active=scene==index;
                 panel.Area(left,top,tile,tall,active?Accent:Tile,_=>
                 {
-                    room.Blackout=false;
                     if (scene!=index) Move(index);
-                    else redraw();
                 });
                 var image=panel.Art(left+5,top+5,tile-10,tall-50);
                 image.texture=Resources.Load<Texture2D>("Room"+index);
@@ -128,31 +127,27 @@ namespace Kivo.VR
                 return;
             }
             float span=Rooms.All[scene].LargestScale-.65f;
-            Slider("Size",()=>$"{scale*100:0}%",(scale-.65f)/span,12,x,y,w,
-                f=>PlayerPrefs.SetFloat("scale."+RoomId,scale=.65f+f*span));
-            Slider("Height",()=>$"{lift:+0.0;-0.0;0} m",(lift+.3f)/1.5f,15,x,y+128,w,
+            Slider("Size",()=>$"{scale*100:0}%",(scale-.65f)/span,.35f/span,Mathf.RoundToInt(span*20),x,y,w,
+                f=>PlayerPrefs.SetFloat("scale."+RoomId,scale=Mathf.Round((.65f+f*span)*20)/20));
+            Slider("Height",()=>$"{lift:+0.0;-0.0;0} m",(lift+.3f)/1.5f,.2f,15,x,y+128,w,
                 f=>PlayerPrefs.SetFloat("lift."+RoomId,lift=f*1.5f-.3f));
         }
 
         void ScenePart(int x,int y,int w)
         {
-            if (!room.Blackout)
+            Slider("Room light",()=>$"{lights*100:0}%",lights,.65f,20,x,y,w,f=>PlayerPrefs.SetFloat("lights."+RoomId,lights=f));
+            y+=124;
+            foreach (var option in Rooms.All[scene].Options)
             {
-                Slider("Room light",()=>$"{lights*100:0}%",lights,20,x,y,w,f=>PlayerPrefs.SetFloat("lights."+RoomId,lights=f));
-                y+=124;
-                foreach (var option in Rooms.All[scene].Options)
+                string key=option.Key+"."+RoomId;
+                Choice(option.Name,option.Choices,Mathf.Clamp(PlayerPrefs.GetInt(key,0),0,option.Choices.Length-1),x,y,w,i=>
                 {
-                    string key=option.Key+"."+RoomId;
-                    Choice(option.Name,option.Choices,Mathf.Clamp(PlayerPrefs.GetInt(key,0),0,option.Choices.Length-1),x,y,w,i=>
-                    {
-                        if (moving) return;
-                        PlayerPrefs.SetInt(key,i);
-                        Move(scene,rebuild:true);
-                    });
-                    y+=74;
-                }
+                    if (moving) return;
+                    PlayerPrefs.SetInt(key,i);
+                    Move(scene,rebuild:true);
+                });
+                y+=74;
             }
-            Choice("Blackout",new[]{"Off","On"},room.Blackout?1:0,x,y,w,i=>{ room.Blackout=i==1; redraw(); });
         }
 
         void Choice(string name,string[] labels,int on,int x,int y,int w,Action<int> pick)
@@ -167,7 +162,8 @@ namespace Kivo.VR
             }
         }
 
-        void Slider(string title,Func<string> value,float fraction,int steps,int x,int y,int w,Action<float> change)
+        // The mark on the track is where the room normally has it.
+        void Slider(string title,Func<string> value,float fraction,float normal,int steps,int x,int y,int w,Action<float> change)
         {
             panel.Label(title,x,y,330,46,29,bold:true);
             var number=panel.Label(value(),x+w-256,y,256,46,28,Muted,TextAnchor.MiddleRight);
@@ -188,6 +184,7 @@ namespace Kivo.VR
             }
             panel.Area(x,y+49,w,59,Tile,null,adjust:d=>Set(fraction+d/(float)steps),drag:(f,_)=>Set((f*w-20)/(w-40)));
             panel.Box(x+20,y+75,w-40,8,Hex(0x555b6c));
+            panel.Box(x+18+normal*(w-40),y+66,4,26,Hex(0x8d94a6));
             bar=panel.Box(x+20,y+75,1,8,Accent);
             knob=panel.Box(x+8,y+62,24,34,Color.white);
             Place();

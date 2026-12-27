@@ -21,12 +21,15 @@ namespace Kivo.VR
             public float Widest, Top;
             // House lights while a film plays, as a share of the chosen level.
             public float Watching=.46f;
-            public bool Curved, FilmLight, FrameWhenIdle;
+            public bool FilmLight, FrameWhenIdle;
+            // Only the picture, so there is nothing to light.
+            public bool Dark;
             // Camera angle for the preview picture.
             public float Yaw, Pitch;
             // What can be changed about this room. The first choice of each is how it normally looks.
             public Option[] Options=Array.Empty<Option>();
-            public float LargestScale => Widest>0 ? Widest/Width : 1.25f;
+            // A whole number of the size slider's steps, so that 100% is always one of them.
+            public float LargestScale => Widest>0 ? Mathf.Floor(Widest/Width*20+.01f)/20 : 1.25f;
         }
 
         internal sealed class Option
@@ -41,14 +44,10 @@ namespace Kivo.VR
         int Pick(string key) => PlayerPrefs.GetInt(key+"."+place.Id,0);
 
         // To add a room, add an entry with the next unused Id. Order here is the order in the picker.
-        // Ids of removed rooms: 3, 11, 12.
+        // Ids of removed rooms: 3, 8, 11, 12, 15.
         internal static readonly List<Place> All=new()
         {
-            new() { Id=0, Name="Hearth", Tab="Indoors", Build=r=>r.Hearth(), Distance=4.75f, Width=5.82f, Top=3.48f, FrameWhenIdle=true, Yaw=-29, Options=new[] { TimeOfDay("Sunset","Night"), Fire },
-                Seats=new[] { new Seat("Sofa",0,0,0), new Seat("Fireside",-2.45f,0,.72f),
-                    new Seat("Reading side",2.45f,0,.72f), new Seat("Daybed",0,.24f,-2.28f) } },
-            new() { Id=15, Name="Winter Hearth", Tab="Indoors", Build=r=>r.Hearth(true), Distance=4.75f, Width=5.82f, Top=3.48f, Watching=.34f,
-                FrameWhenIdle=true, Yaw=-62, Options=new[] { Snow, Fire },
+            new() { Id=0, Name="Hearth", Tab="Indoors", Build=r=>r.Hearth(), Distance=4.75f, Width=5.82f, Top=3.48f, FrameWhenIdle=true, Yaw=-29, Options=new[] { new Option("time","Outside","Sunset","Night","Snow"), Fire },
                 Seats=new[] { new Seat("Sofa",0,0,0), new Seat("Fireside",-2.45f,0,.72f),
                     new Seat("Reading side",2.45f,0,.72f), new Seat("Daybed",0,.24f,-2.28f) } },
             new() { Id=10, Name="Snowed In", Tab="Indoors", Build=r=>r.SnowedIn(), Distance=5.6f, Width=6.4f, Centre=.9f, Floor=-.75f,
@@ -56,7 +55,7 @@ namespace Kivo.VR
                 Seats=new[] { new Seat("Sofa",0,0,0,0,30), new Seat("Fireside",-2.3f,0,.9f,-400,-60),
                     new Seat("Reading chair",2.3f,0,.9f,400,-60), new Seat("Loft",0,2.95f,-2.7f,0,230) } },
             new() { Id=4, Name="Lakeside", Tab="Outdoors", Build=r=>r.Lakeside(), Yaw=-28, Pitch=3, Options=new[] { TimeOfDay("Sunset","Night") },
-                Seats=new[] { new Seat("Pier",0,0,0), new Seat("Lantern",-2,0,-1.35f), new Seat("Shore",2,0,-1.35f) } },
+                Seats=new[] { new Seat("Pier",0,0,.2f), new Seat("Lantern",-1.945f,0,-1.158f), new Seat("Shore",1.945f,0,-1.158f) } },
             new() { Id=18, Name="Still Lake", Tab="Outdoors", Build=r=>r.StillLake(), Distance=7, Width=8.6f, Centre=1.3f, Watching=.44f,
                 FilmLight=true, Yaw=180, Pitch=-9, Options=new[] { Aurora },
                 Seats=new[] { new Seat("Dock",0,0,0,0,30), new Seat("Closer",0,0,1.2f,0,-120), new Seat("Farther",0,0,-2.6f,0,200) } },
@@ -81,8 +80,8 @@ namespace Kivo.VR
                 Seats=new[] { new Seat("Drifting",0,0,0,0,30), new Seat("Closer",0,0,1.6f,0,-120), new Seat("Farther",0,0,-3,0,200) } },
             new() { Id=2, Name="Theater", Tab="Cinemas", Build=r=>r.Theater(), Distance=12, Width=13.4f, Centre=1.75f, Floor=-2.25f,
                 FilmLight=true, FrameWhenIdle=true, Yaw=69, Pitch=1,
-                Seats=new[] { new Seat("Center",0,0,0), new Seat("Front",0,-Rise*2,RowPitch*2), new Seat("Upper",0,Rise*2,-RowPitch*2),
-                    new Seat("Left",-SeatPitch*3,0,0), new Seat("Right",SeatPitch*3,0,0) } },
+                Seats=new[] { new Seat("Center",0,0,.2f), new Seat("Front",0,-Rise*2,RowPitch*2+.2f), new Seat("Upper",0,Rise*2,.2f-RowPitch*2),
+                    new Seat("Left",-SeatPitch*3,0,.2f), new Seat("Right",SeatPitch*3,0,.2f) } },
             new() { Id=6, Name="Starlight", Tab="Cinemas", Build=r=>r.Starlight(), Distance=22, Width=22.6f, Centre=-.5f, Floor=-7.6f,
                 Widest=24.4f, Top=6.45f, Watching=.28f, FilmLight=true, Yaw=-34, Pitch=-3,
                 Seats=new[] { new Seat("Balcony",0,0,0,0,112), new Seat("Main floor",0,-6.78f,3.4f,0,-48),
@@ -91,13 +90,11 @@ namespace Kivo.VR
                 Widest=24.2f, Top=6.2f, Watching=.28f, FilmLight=true, Yaw=-24, Pitch=-3,
                 Seats=new[] { new Seat("Mezzanine",0,0,0,0,112), new Seat("Main floor",0,-6.78f,3.4f,0,-48),
                     new Seat("Loge",-9.2f,0,.71f,-430,110), new Seat("Back row",0,2.58f,-6.36f,0,262) } },
-            new() { Id=8, Name="Giant Hall", Tab="Cinemas", Build=r=>r.GiantHall(), Distance=16, Width=25, Centre=.4f, Floor=-6.8f,
-                Curved=true, FilmLight=true, FrameWhenIdle=true, Yaw=-40,
-                Seats=new[] { new Seat("Center",0,0,0,0,110), new Seat("Front",0,-SteepRise*5,SteepPitch*5,0,-60),
-                    new Seat("Top",0,SteepRise*7,-SteepPitch*7,0,262), new Seat("Aisle",-6.2f,0,0,-420,110) } },
             new() { Id=9, Name="Drive-in", Tab="Cinemas", Build=r=>r.DriveIn(), Distance=30, Width=30, Centre=6.4f, Floor=-2.4f,
                 FilmLight=true, Yaw=-30, Pitch=6,
-                Seats=new[] { new Seat("Truck bed",0,0,0,0,60), new Seat("Lawn chair",3.05f,-.86f,3.9f,400,-70), new Seat("Cab roof",0,1.5f,-1.5f,0,250) } }
+                Seats=new[] { new Seat("Truck bed",0,0,0,0,60), new Seat("Lawn chair",3.05f,-.86f,3.9f,400,-70), new Seat("Cab roof",0,1.5f,-1.5f,0,250) } },
+            new() { Id=20, Name="Blackout", Tab="Cinemas", Build=_=>{}, Dark=true, Distance=7, Width=8, Centre=.2f, Floor=-4,
+                Seats=new[] { new Seat("Middle",0,0,0,0,30), new Seat("Closer",0,0,1.4f,0,-120), new Seat("Farther",0,0,-2.6f,0,200) } }
         };
 
         // Tabs of the picker, in order. A room names the one it belongs to.

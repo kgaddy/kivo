@@ -292,7 +292,11 @@ namespace Kivo.VR
             if (best!=null) focus=best;
             if (focus==null) return false;
             Highlight(focus);
-            if (submit && focus.adjust==null) focus.select?.Invoke(.5f);
+            if (submit && focus.adjust==null)
+            {
+                focus.select?.Invoke(.5f); // This may open another page and leave nothing focused.
+                return true;
+            }
             return best!=null || focus.side;
         }
 

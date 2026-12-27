@@ -265,14 +265,17 @@ namespace Kivo.VR
             if (start>0 || more) panel.Label($"Page {start/size+1}",460,750,520,78,30,Muted,TextAnchor.MiddleCenter);
         }
 
-        void Options(string title,List<(string label,Action action)> items,int offset=0)
+        void Options(string title,List<(string label,bool on,Action action)> items,int offset=0)
         {
             Begin(()=>Options(title,items,offset));
             Header(title);
             int i=0;
             foreach (var option in items.Skip(offset).Take(10))
             {
-                panel.Button(option.label,42+(i%2)*690,150+i/2*115,665,option.action,false,97);
+                int x=42+(i%2)*690,y=150+i/2*115;
+                panel.Area(x,y,665,97,option.on?Open:Tile,_=>option.action());
+                if (option.on) Icon("Check",x+24,y+32,34,Hex(0xc5ceff));
+                panel.Label(option.label,x+78,y+2,565,93,31,option.on?Hex(0xc5ceff):Color.white,bold:true);
                 i++;
             }
             if (i==0) Empty("No lists yet");

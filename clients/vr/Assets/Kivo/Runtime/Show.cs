@@ -60,19 +60,15 @@ namespace Kivo.VR
             int x=46;
             if (up!=null && (bool?)up["available"]!=false)
             {
-                panel.Button((resume>0?"Resume ":"Play ")+$"S{up["episode"]?["seasonNumber"]} E{up["episode"]?["number"]}",x,364,300,()=>PlayEpisode((string)up["id"]),true,82);
-                if (resume>0)
-                {
-                    panel.Box(x,452,300,6,Tile);
-                    panel.Box(x,452,300*Mathf.Clamp01((float)resume/Math.Max(1,(long?)up["durationMs"]??1)),6,Accent);
-                }
-                x+=311;
+                PlayButton((resume>0?"Resume ":"Play ")+$"S{up["episode"]?["seasonNumber"]} E{up["episode"]?["number"]}",364,
+                    resume,(long?)up["durationMs"]??1,()=>PlayEpisode((string)up["id"]));
+                x+=PlayWidth+11;
             }
-            WatchlistButton(work,show.Id,x,364);
+            WatchlistButton(work,show.Id,ref x,364);
             var rows=new List<(string,bool,Action)>();
             if (resume>0) rows.Add(("Start over",false,()=>PlayEpisode((string)up["id"],true)));
             rows.Add(("Add to a list",false,()=>Push(()=>EditLists(work,new Selection { workId=show.Id }))));
-            MoreButton(x+243,364,rows.ToArray());
+            MoreButton(ref x,364,rows.ToArray());
 
             GameObject shelf=null;
             Image tab=null;
