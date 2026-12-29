@@ -64,7 +64,11 @@ body.video #video { visibility: visible; }
 
 #launch { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: calc(72 * var(--u)); }
 #launch .wordmark { height: calc(88 * var(--u)); }
-#launch.plain .spinner { display: none; }
+#launch.plain .spinner, #launch.waiting .spinner { display: none; }
+#launch .ready { display: none; text-align: center; }
+#launch.waiting .ready { display: block; }
+#launch .title { font-size: calc(48 * var(--u)); font-weight: 600; line-height: calc(60 * var(--u)); }
+#launch .sub { font-size: calc(28 * var(--u)); margin-top: calc(12 * var(--u)); }
 
 #idle .wordmark { position: absolute; left: calc(96 * var(--u)); bottom: calc(96 * var(--u)); height: calc(56 * var(--u)); }
 #dots { position: absolute; right: calc(96 * var(--u)); bottom: calc(118 * var(--u)); display: flex; gap: calc(12 * var(--u)); }
