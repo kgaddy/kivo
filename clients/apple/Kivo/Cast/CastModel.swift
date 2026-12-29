@@ -257,6 +257,7 @@ extension CastModel {
     static func words(_ problem: CastProblem) -> String {
         switch onEnum(of: problem) {
         case let .refused(refused): return refused.problem.sentence
+        case .notStarted: return String(localized: "The TV didn't start playing.")
         case .unreachable: return String(localized: "Can't reach the server.")
         case let .receiver(receiver): return failure(receiver.code, message: receiver.message)
         }

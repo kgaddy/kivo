@@ -12,7 +12,12 @@ interface CastLink {
     /** Reports to [events] from now until [close]: first the session as it is, then each change. */
     fun start(events: Events)
 
-    /** Loads [load] on the receiver; [imageUrl] is the work's artwork, for Google Home and the cast notification. */
+    /**
+     * Loads [load] on the receiver; [imageUrl] is the work's artwork, for
+     * Google Home and the cast notification. A load that fails is told to
+     * [Events.onLoadFailed], but not one a newer load replaced or one the
+     * SDK stopped waiting for, which the remote times itself.
+     */
     fun load(load: CastLoad, title: String, imageUrl: String?)
 
     fun play()
@@ -44,6 +49,9 @@ interface CastLink {
 
         /** The receiver's media; null with nothing loaded, or once it finished, stopped or failed. */
         fun onMedia(media: CastMedia?)
+
+        /** [load] couldn't be sent, or the receiver answered that it failed. */
+        fun onLoadFailed(load: CastLoad)
 
         /** The TV's volume, 0 to 1; 0 while muted. */
         fun onVolume(volume: Float)

@@ -126,6 +126,12 @@ private suspend fun TestScope.session(refuseTokens: Boolean = false, h: Harness 
     return h.core.restore(home)
 }
 
+/**
+ * The remote with no limit on how long a cast takes to start: the server
+ * answers in real time, which the test's clock would skip past the limit.
+ */
+private fun KivoSession.remote(link: CastLink, startTimeoutMs: Long = Long.MAX_VALUE) = CastRemote(this, link, startTimeoutMs)
+
 private suspend fun CastRemote.until(test: (CastRemoteState) -> Boolean): CastRemoteState = state.first(test)
 
 class CastRemoteTest {
@@ -149,7 +155,7 @@ class CastRemoteTest {
         h.servers.on("home.test", "POST", "/api/v1/plays/p1/stop") { empty() }
 
         val link = FakeLink()
-        val remote = session.cast.remote(link)
+        val remote = session.remote(link)
         val engine = FakeEngine()
         val player = session.playback.videoPlayer(engine, PlayChoice("m1"), hideControlsAfterMs = 3_000)
         link.connect()
@@ -183,7 +189,7 @@ class CastRemoteTest {
     @Test
     fun aNewConnectionIsSaidAndACastLoadsTheChoiceWithACastToken() = runTest {
         val link = FakeLink()
-        val remote = session().cast.remote(link)
+        val remote = session().remote(link)
         assertFalse(remote.cast(PlayChoice("m1")), "nothing to cast to yet")
         val connections = mutableListOf<String>()
         backgroundScope.launch { remote.connections.collect { connections += it } }
@@ -211,7 +217,7 @@ class CastRemoteTest {
     @Test
     fun theReceiversMediaAndStatusShowWithTheWorkRead() = runTest {
         val link = FakeLink()
-        val remote = session().cast.remote(link)
+        val remote = session().remote(link)
         link.connect()
         remote.cast(PlayChoice("m1"))
         link.loads.first { it.isNotEmpty() }
@@ -244,7 +250,7 @@ class CastRemoteTest {
     @Test
     fun aSeekStopsShortOfTheEndAndBeforeTheStart() = runTest {
         val link = FakeLink()
-        val remote = session().cast.remote(link)
+        val remote = session().remote(link)
         link.connect()
         link.media("m1", CastMedia.State.Paused, 60_000)
 
@@ -259,7 +265,7 @@ class CastRemoteTest {
     @Test
     fun thePositionMovesWhileTheTvPlaysAndStopsWhenItPauses() = runTest {
         val link = FakeLink()
-        val remote = session().cast.remote(link)
+        val remote = session().remote(link)
         link.connect()
         link.media("m1", CastMedia.State.Playing, 10_000)
         link.positionMs = 10_600
@@ -277,7 +283,7 @@ class CastRemoteTest {
     @Test
     fun anEpisodesNextIsReadForUpNext() = runTest {
         val link = FakeLink()
-        val remote = session().cast.remote(link)
+        val remote = session().remote(link)
         link.connect()
 
         link.events.onMessage("""{"type":"kivo.status","workId":"e1","nextWorkId":"e2","versionId":"v1","upNext":{"phase":"countingDown","secondsLeft":7}}""")
@@ -294,7 +300,7 @@ class CastRemoteTest {
     @Test
     fun aCastChosenBeforeTheLastLoadedReplacesIt() = runTest {
         val link = FakeLink()
-        val remote = session().cast.remote(link)
+        val remote = session().remote(link)
         link.connect()
 
         remote.cast(PlayChoice("m1"))
@@ -308,7 +314,7 @@ class CastRemoteTest {
     @Test
     fun aRefusedTokenSaysWhyAndTryAgainCastsTheSameAgain() = runTest {
         val link = FakeLink()
-        val remote = session(refuseTokens = true).cast.remote(link)
+        val remote = session(refuseTokens = true).remote(link)
         link.connect()
         remote.cast(PlayChoice("m1", versionId = "v1"), positionMs = 0)
 
@@ -326,7 +332,7 @@ class CastRemoteTest {
     @Test
     fun aReceiverErrorStopsTheLoadAndAnUnreachableServerClearsOnceItAnswers() = runTest {
         val link = FakeLink()
-        val remote = session().cast.remote(link)
+        val remote = session().remote(link)
         link.connect()
         remote.cast(PlayChoice("m1"))
 
@@ -341,9 +347,83 @@ class CastRemoteTest {
     }
 
     @Test
+    fun aFailedLoadSaysSoAndTryAgainCastsTheSameChoice() = runTest {
+        val link = FakeLink()
+        val remote = session().remote(link)
+        link.connect()
+        remote.cast(PlayChoice("m1", versionId = "v1"), positionMs = 90_000)
+        val load = link.loads.first { it.isNotEmpty() }.single()
+
+        link.events.onLoadFailed(load)
+        assertEquals(CastProblem.NotStarted, remote.state.value.problem)
+        assertFalse(remote.state.value.waiting)
+        assertTrue(remote.state.value.active, "the remote stays to say why")
+
+        remote.retry()
+        assertNull(remote.state.value.problem)
+        link.events.onLoadFailed(load)
+        assertNull(remote.state.value.problem, "the older load's failure isn't the new one's")
+        val again = link.loads.first { it.size == 2 }.last()
+        assertEquals(90.0, again.currentTimeSec)
+        assertEquals("v1", Json.parseToJsonElement(again.customData).jsonObject["versionId"]?.jsonPrimitive?.content)
+        remote.close()
+    }
+
+    @Test
+    fun aFailedLoadLeavesTheReceiversOwnErrorAndItsFallbackAlone() = runTest {
+        val link = FakeLink()
+        val remote = session().remote(link)
+        link.connect()
+        remote.cast(PlayChoice("m1"))
+        val load = link.loads.first { it.isNotEmpty() }.single()
+
+        link.events.onMessage("""{"type":"kivo.status","workId":"m1","versionId":"v1"}""")
+        link.events.onLoadFailed(load)
+        assertNull(remote.state.value.problem, "the receiver has a play, and falls back by itself")
+
+        link.events.onMessage("""{"type":"kivo.status","workId":"m1","error":"streamLimit"}""")
+        link.events.onLoadFailed(load)
+        assertEquals(CastProblem.Receiver("streamLimit", null), remote.state.value.problem)
+        remote.close()
+    }
+
+    @Test
+    fun aCastThatNeverStartsRunsOutOfTimeAndClearsIfItPlaysAfterAll() = runTest {
+        val link = FakeLink()
+        val remote = session().remote(link, startTimeoutMs = 60_000)
+        link.connect()
+        remote.cast(PlayChoice("m1"))
+        link.media("m1", CastMedia.State.Loading, 0)
+        assertTrue(remote.state.value.waiting)
+
+        advanceTimeBy(60_001)
+        assertEquals(CastProblem.NotStarted, remote.state.value.problem)
+        link.media("m1", CastMedia.State.Buffering, 0)
+        assertEquals(CastProblem.NotStarted, remote.state.value.problem)
+        link.media("m1", CastMedia.State.Paused, 0)
+        assertNull(remote.state.value.problem)
+        remote.close()
+    }
+
+    @Test
+    fun aCastThatStartedDoesNotRunOutOfTime() = runTest {
+        val link = FakeLink()
+        val remote = session().remote(link, startTimeoutMs = 60_000)
+        link.connect()
+        remote.cast(PlayChoice("m1"))
+        link.media("m1", CastMedia.State.Paused, 0)
+        link.media("m1", CastMedia.State.Buffering, 5_000)
+
+        advanceTimeBy(120_000)
+        assertNull(remote.state.value.problem)
+        assertTrue(remote.state.value.waiting)
+        remote.close()
+    }
+
+    @Test
     fun aDroppedSessionClearsTheCastAndTryAgainResumesFromTheTvsPosition() = runTest {
         val link = FakeLink()
-        val remote = session().cast.remote(link)
+        val remote = session().remote(link)
         link.connect()
         link.media("m1", CastMedia.State.Paused, 120_000, """{"status":{"workId":"m1","versionId":"v1","audioTrackId":"a1"}}""")
         link.events.onMessage("""{"type":"kivo.status","workId":"m1","versionId":"v1","audioTrackId":"a1","error":"playbackFailed"}""")
@@ -367,7 +447,7 @@ class CastRemoteTest {
     @Test
     fun aSessionJoinedAgainSendsAFreshTokenAndIsNotANewConnection() = runTest {
         val link = FakeLink()
-        val remote = session().cast.remote(link)
+        val remote = session().remote(link)
         val connections = mutableListOf<String>()
         backgroundScope.launch { remote.connections.collect { connections += it } }
         runCurrent()
@@ -382,7 +462,7 @@ class CastRemoteTest {
     @Test
     fun stopCastingEndsTheSessionAndSaysWhereToCarryOnHere() = runTest {
         val link = FakeLink()
-        val remote = session().cast.remote(link)
+        val remote = session().remote(link)
         link.connect()
         link.media("e1", CastMedia.State.Paused, 300_000, """{"status":{"workId":"e1","versionId":"v1","audioTrackId":"a1","subtitleTrackId":"t1"}}""")
 
@@ -396,7 +476,7 @@ class CastRemoteTest {
     @Test
     fun disconnectLeavesTheTvPlaying() = runTest {
         val link = FakeLink()
-        val remote = session().cast.remote(link)
+        val remote = session().remote(link)
         link.connect()
         link.media("m1", CastMedia.State.Paused, 1_000)
 
