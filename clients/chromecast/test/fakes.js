@@ -60,7 +60,8 @@ export function fakeFramework() {
     stopped: false,
     getPlayerManager: () => player,
     addCustomMessageListener(ns, fn) { this.listeners[ns] = fn; },
-    addEventListener() {},
+    events: {},
+    addEventListener(type, fn) { this.events[type] = fn; },
     sendCustomMessage(ns, sender, data) { this.messages.push({ ns, data }); },
     start() {},
     stop() { this.stopped = true; },
@@ -100,6 +101,7 @@ export function fakeFramework() {
 export class FakeUI {
   constructor() { this.screen = 'launch'; this.last = {}; this.images = []; this.card = undefined; }
   launching() { this.screen = 'launch'; }
+  ready() { this.screen = 'ready'; }
   idle(urls) { this.screen = 'idle'; this.last = { urls }; }
   loading(x) { this.screen = 'loading'; this.last = x; }
   playing() { this.screen = 'playing'; }

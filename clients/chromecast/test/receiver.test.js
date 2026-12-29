@@ -36,7 +36,7 @@ function setup(t, routes = {}, { logLines, answer = () => ({}), castProtocol = 3
   r.start({});
   t.after(() => {
     clearInterval(r.heartbeat);
-    for (const k of ['idleTimer', 'pausedTimer']) clearTimeout(r[k]);
+    for (const k of ['readyTimer', 'idleTimer', 'pausedTimer']) clearTimeout(r[k]);
   });
   return { r, fw, srv, ui, plays, player: fw.player, context: fw.context };
 }
@@ -414,6 +414,36 @@ test('a protocol 3 sender casts through a protocol 2 server, and a server outsid
     assert.equal(none.length, 0);
     assert.match(ui.last.line, line);
   }
+});
+
+test('with nothing cast, the TV says it is ready instead of spinning', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { ui, context } = setup(t);
+  t.mock.timers.tick(60000);
+  assert.equal(ui.screen, 'launch', 'still starting');
+  context.events.READY();
+  t.mock.timers.tick(1999);
+  assert.equal(ui.screen, 'launch');
+  t.mock.timers.tick(1);
+  assert.equal(ui.screen, 'ready');
+});
+
+test('a cast that comes first is not covered by the ready screen', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { ui, context, player } = setup(t);
+  context.events.READY();
+  await player.senderLoad(senderLoad());
+  t.mock.timers.tick(2000);
+  assert.equal(ui.screen, 'loading');
+});
+
+test('a cast that failed keeps its error when the ready screen is due', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { ui, context, player } = setup(t);
+  context.events.READY();
+  await player.senderLoad(senderLoad({ protocol: 99 }));
+  t.mock.timers.tick(2000);
+  assert.equal(ui.screen, 'error');
 });
 
 test('a sender\'s Stop saves the position and goes idle with the user\'s backdrops', async (t) => {

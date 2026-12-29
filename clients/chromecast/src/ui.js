@@ -1,4 +1,4 @@
-// The TV's screens: launching, idle, loading a title, playing (nothing on
+// The TV's screens: launching, ready, idle, loading a title, playing (nothing on
 // screen), paused, buffering or seeking, up next, and an error. One shows at
 // a time, with up next over playback.
 
@@ -61,7 +61,16 @@ export class UI {
   launching() {
     this.hideUpNext();
     this.still(undefined);
+    this.screens.launch.classList.remove('plain', 'waiting');
+    this.show('launch');
+  }
+
+  /** Connected, with nothing cast yet: the logo, and what to do next. */
+  ready() {
+    this.hideUpNext();
+    this.still(undefined);
     this.screens.launch.classList.remove('plain');
+    this.screens.launch.classList.add('waiting');
     this.show('launch');
   }
 
@@ -73,6 +82,7 @@ export class UI {
     this.hideUpNext();
     if (urls.length === 0) {
       this.still(undefined);
+      this.screens.launch.classList.remove('waiting');
       this.screens.launch.classList.add('plain');
       this.show('launch');
       return;

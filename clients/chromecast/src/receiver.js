@@ -16,6 +16,8 @@ import * as upnext from './upnext.js';
 const HEARTBEAT_MS = 10000;
 /** How long the server may go unanswered before the TV says it can't be reached. */
 const UNREACHABLE_MS = 30000;
+/** Started this long with nothing cast, the TV says it's ready; a play carried over from a phone comes sooner. */
+const READY_MS = 2000;
 /** Idle this long, the receiver closes. */
 const IDLE_CLOSE_MS = 5 * 60000;
 /** Paused this long, the play stops. */
@@ -84,6 +86,7 @@ export class Receiver {
     this.prepared = undefined; // a play started here, which the next LOAD plays
     this.switching = false; // a new play replacing the current one is loading
     this.heartbeat = undefined;
+    this.readyTimer = undefined;
     this.idleTimer = undefined;
     this.pausedTimer = undefined;
     this.objectUrls = [];
@@ -114,6 +117,10 @@ export class Receiver {
     this.player.addEventListener(E.REQUEST_PLAY, () => this.onResumeRequest());
     this.context.addCustomMessageListener(NAMESPACE, (e) => this.onMessage(e.data));
     this.context.addEventListener(this.cf.system.EventType.SHUTDOWN, () => this.onShutdown());
+    this.context.addEventListener(this.cf.system.EventType.READY, () => {
+      this.clearTimer('readyTimer');
+      if (this.generation === 0 && !this.error) this.readyTimer = setTimeout(() => this.ui.ready(), READY_MS);
+    });
     this.ui.launching();
     this.context.start(options);
   }
@@ -134,6 +141,7 @@ export class Receiver {
   }
 
   async senderLoad(req, sent) {
+    this.clearTimer('readyTimer');
     const token = takeToken(sent);
     this.log.info('LOAD', { contentId: req.media?.contentId, customData: sent, currentTime: req.currentTime });
     const custom = legacy.load(sent); // Migration (api-naming): remove after every client has updated past this release.
