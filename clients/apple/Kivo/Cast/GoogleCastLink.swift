@@ -9,6 +9,8 @@ final class GoogleCastLink: NSObject, KivoCore.CastLink {
     private var events: (any CastLinkEvents)?
     private var channel: KivoChannel?
     private var client: GCKRemoteMediaClient?
+    /// The last load and its request, until the TV answers.
+    private var loading: (request: GCKRequest, load: CastLoad)?
 
     /// Sets up the shared context once, at launch: devices are looked for
     /// from the start, since sign-in already asked for the local network,
@@ -40,7 +42,10 @@ final class GoogleCastLink: NSObject, KivoCore.CastLink {
     }
 
     func load(load: CastLoad, title: String, imageUrl: String?) {
-        guard let client else { return }
+        guard let client else {
+            events?.onLoadFailed(load: load)
+            return
+        }
         let metadata = GCKMediaMetadata(metadataType: .movie)
         metadata.setString(title, forKey: kGCKMetadataKeyTitle)
         if let image = imageUrl.flatMap(URL.init(string:)) { metadata.addImage(GCKImage(url: image, width: 480, height: 720)) }
@@ -54,7 +59,22 @@ final class GoogleCastLink: NSObject, KivoCore.CastLink {
         request.mediaInformation = media.build()
         request.startTime = load.currentTimeSec?.doubleValue ?? kGCKInvalidTimeInterval
         request.autoplay = NSNumber(value: true)
-        client.loadMedia(with: request.build())
+        let sent = client.loadMedia(with: request.build())
+        loading = (sent, load)
+        sent.delegate = self
+        // One that failed as it was sent did so before it had a delegate.
+        if let error = sent.error { loadFailed(sent, error) }
+    }
+
+    /// Tells of the last load's failure. One replaced, called off or not
+    /// answered yet hasn't failed.
+    private func loadFailed(_ request: GCKRequest, _ error: GCKError) {
+        guard let loading, loading.request === request else { return }
+        self.loading = nil
+        switch GCKErrorCode(rawValue: error.code) {
+        case .replaced, .cancelled, .timeout: break
+        default: events?.onLoadFailed(load: loading.load)
+        }
     }
 
     func play() { client?.play() }
@@ -95,6 +115,7 @@ final class GoogleCastLink: NSObject, KivoCore.CastLink {
         NotificationCenter.default.removeObserver(self)
         client?.remove(self)
         client = nil
+        loading = nil
         if let channel {
             context.sessionManager.currentCastSession?.remove(channel)
             self.channel = nil
@@ -130,6 +151,7 @@ final class GoogleCastLink: NSObject, KivoCore.CastLink {
     private func detach(from session: GCKCastSession) {
         client?.remove(self)
         client = nil
+        loading = nil
         if let channel { session.remove(channel) }
         channel = nil
         events?.onMedia(media: nil)
@@ -202,6 +224,20 @@ extension GoogleCastLink: GCKSessionManagerListener {
 extension GoogleCastLink: GCKRemoteMediaClientListener {
     func remoteMediaClient(_ client: GCKRemoteMediaClient, didUpdate mediaStatus: GCKMediaStatus?) {
         mediaChanged(mediaStatus)
+    }
+}
+
+extension GoogleCastLink: GCKRequestDelegate {
+    func requestDidComplete(_ request: GCKRequest) {
+        if loading?.request === request { loading = nil }
+    }
+
+    func request(_ request: GCKRequest, didFailWithError error: GCKError) {
+        loadFailed(request, error)
+    }
+
+    func request(_ request: GCKRequest, didAbortWith abortReason: GCKRequestAbortReason) {
+        if loading?.request === request { loading = nil }
     }
 }
 

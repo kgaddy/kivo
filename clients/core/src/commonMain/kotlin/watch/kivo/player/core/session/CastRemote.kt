@@ -9,6 +9,7 @@ import watch.kivo.player.core.RequestProblem
 import watch.kivo.player.core.answer
 import watch.kivo.player.core.cast.CastLink
 import watch.kivo.player.core.cast.CastLinkState
+import watch.kivo.player.core.cast.CastLoad
 import watch.kivo.player.core.cast.CastMedia
 import watch.kivo.player.core.cast.CastMessages
 import watch.kivo.player.core.cast.CastStatus
@@ -39,7 +40,11 @@ import kotlinx.coroutines.launch
  *
  * Called on the main thread; [close] it when the app signs out.
  */
-class CastRemote internal constructor(private val session: KivoSession, private val link: CastLink) {
+class CastRemote internal constructor(
+    private val session: KivoSession,
+    private val link: CastLink,
+    private val startTimeoutMs: Long = START_TIMEOUT_MS,
+) {
     private val scope = CoroutineScope(session.scope.coroutineContext + SupervisorJob(session.scope.coroutineContext[Job]))
 
     private val mutableState = MutableStateFlow(CastRemoteState())
@@ -60,6 +65,10 @@ class CastRemote internal constructor(private val session: KivoSession, private 
     private var ticking: Job? = null
     /** The cast asked for last, on its way to the TV; a newer one replaces it. */
     private var casting: Job? = null
+    /** The load the TV was last asked for; null while a newer cast is on its way. */
+    private var sentLoad: CastLoad? = null
+    /** Runs out when the cast asked for last doesn't start in time. */
+    private var starting: Job? = null
     private var ladder: List<QualityRung>? = null
     private var readingQualities: Job? = null
 
@@ -69,6 +78,8 @@ class CastRemote internal constructor(private val session: KivoSession, private 
                 override fun onLink(state: CastLinkState) = linkChanged(state)
 
                 override fun onMedia(media: CastMedia?) = mediaChanged(media)
+
+                override fun onLoadFailed(load: CastLoad) = loadFailed(load)
 
                 override fun onVolume(volume: Float) = show { it.copy(volume = volume) }
 
@@ -91,15 +102,23 @@ class CastRemote internal constructor(private val session: KivoSession, private 
         show { it.copy(loading = choice.workId, problem = null, status = null, quality = null) }
         read(choice.workId)
         casting?.cancel()
+        sentLoad = null
+        starting?.cancel()
+        starting = scope.launch {
+            delay(startTimeoutMs)
+            notStarted()
+        }
         casting = scope.launch {
             try {
                 val load = session.cast.load(device, choice, positionMs)
                 val work = state.value.work?.takeIf { it.id == choice.workId }
                 val art = work?.images?.let { it.poster ?: it.still ?: it.backdrop }
+                sentLoad = load
                 link.load(load, work?.title.orEmpty(), art?.let { session.imageUrl(it.id, ART_WIDTH) })
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                starting?.cancel()
                 if (state.value.loading == choice.workId) show { it.copy(loading = null, problem = CastProblem.Refused(RequestProblem.of(e))) }
             }
         }
@@ -187,6 +206,8 @@ class CastRemote internal constructor(private val session: KivoSession, private 
         val workId = s.media?.workId ?: s.status?.workId
         val last = lastCast
         when {
+            // The TV never played it, so what it reports isn't the choice to make again.
+            s.problem == CastProblem.NotStarted && last != null -> cast(last.first, last.second)
             workId != null -> cast(current(workId), s.positionMs.takeIf { it > 0 } ?: last?.second)
             last != null -> cast(last.first, last.second)
         }
@@ -242,6 +263,8 @@ class CastRemote internal constructor(private val session: KivoSession, private 
         if (now !is CastLinkState.Connected) {
             casting?.cancel()
             casting = null
+            sentLoad = null
+            starting?.cancel()
             reading?.second?.cancel()
             reading = null
             readingNext?.second?.cancel()
@@ -261,12 +284,38 @@ class CastRemote internal constructor(private val session: KivoSession, private 
         link.send(CastMessages.getStatus())
     }
 
+    /**
+     * The TV said [load] failed. While the receiver has a play of it with
+     * no error, it's falling back to another delivery by itself, and only
+     * the time limit ends the wait. An error it gave says more than this.
+     */
+    private fun loadFailed(load: CastLoad) {
+        if (load !== sentLoad) return
+        val status = state.value.status
+        if (status?.workId == load.contentId && status.playing && status.error == null) return
+        notStarted()
+    }
+
+    /** The cast asked for last didn't start: says so, unless a problem already shows. */
+    private fun notStarted() {
+        starting?.cancel()
+        show { if (it.problem != null) it else it.copy(loading = null, problem = CastProblem.NotStarted) }
+    }
+
     private fun mediaChanged(media: CastMedia?) {
+        val started = media != null && (media.state == CastMedia.State.Playing || media.state == CastMedia.State.Paused)
+        if (started && media.workId == lastCast?.first?.workId) starting?.cancel()
         show { s ->
             if (media == null) {
                 s.copy(media = null)
             } else {
-                s.copy(media = media, positionMs = media.positionMs, loading = s.loading.takeIf { it != media.workId }, problem = null)
+                s.copy(
+                    media = media,
+                    positionMs = media.positionMs,
+                    loading = s.loading.takeIf { it != media.workId },
+                    // Still loading doesn't answer a cast that took too long; playing at last does.
+                    problem = s.problem.takeIf { it == CastProblem.NotStarted && !started },
+                )
             }
         }
         if (media != null) {
@@ -282,6 +331,7 @@ class CastRemote internal constructor(private val session: KivoSession, private 
         val reportedQuality = status.quality?.let { Quality.of(it) }
         if (chosenQuality != null && reportedQuality == chosenQuality) chosenQuality = null
         val error = status.error
+        if (error != null && !status.unreachable) starting?.cancel()
         show { s ->
             val problem = when {
                 status.unreachable -> CastProblem.Unreachable
@@ -348,6 +398,8 @@ class CastRemote internal constructor(private val session: KivoSession, private 
 
     private companion object {
         const val TICK_MS = 500L
+        /** Longer than the receiver takes to try each address, start a play and fall back to a transcode. */
+        const val START_TIMEOUT_MS = 60_000L
         const val END_MARGIN_MS = 1_000L
         const val ART_WIDTH = 480
     }
@@ -360,6 +412,9 @@ sealed interface CastProblem {
 
     /** The server didn't give a cast token. */
     data class Refused(val problem: RequestProblem) : CastProblem
+
+    /** The TV didn't take the cast, or didn't start it in time. */
+    data object NotStarted : CastProblem
 
     /** The TV can't reach the server, and keeps trying. */
     data object Unreachable : CastProblem

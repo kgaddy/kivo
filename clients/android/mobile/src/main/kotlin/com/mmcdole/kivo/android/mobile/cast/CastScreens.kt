@@ -138,6 +138,7 @@ class CastControllerFragment : MediaRouteControllerDialogFragment() {
 @Composable
 private fun CastProblem.words(): String = when (this) {
     is CastProblem.Refused -> sentence(problem)
+    CastProblem.NotStarted -> stringResource(R.string.mobile_cast_not_started)
     CastProblem.Unreachable -> stringResource(R.string.mobile_cast_unreachable)
     is CastProblem.Receiver -> message?.takeIf { it.isNotEmpty() } ?: when (ProblemCode.of(code)) {
         ProblemCode.SignedOut -> stringResource(R.string.mobile_cast_signed_out)

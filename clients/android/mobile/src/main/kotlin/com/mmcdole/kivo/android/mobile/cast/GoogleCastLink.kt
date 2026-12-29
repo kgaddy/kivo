@@ -2,6 +2,7 @@ package com.mmcdole.kivo.android.mobile.cast
 
 import android.content.Context
 import androidx.core.net.toUri
+import com.google.android.gms.cast.CastStatusCodes
 import com.google.android.gms.cast.MediaInfo
 import com.google.android.gms.cast.MediaLoadRequestData
 import com.google.android.gms.cast.MediaMetadata
@@ -77,7 +78,10 @@ class GoogleCastLink private constructor(private val context: CastContext) : Cas
     }
 
     override fun load(load: CastLoad, title: String, imageUrl: String?) {
-        val client = client ?: return
+        val client = client ?: run {
+            events?.onLoadFailed(load)
+            return
+        }
         val metadata = MediaMetadata(MediaMetadata.MEDIA_TYPE_MOVIE).apply {
             putString(MediaMetadata.KEY_TITLE, title)
             imageUrl?.let { addImage(WebImage(it.toUri(), 480, 720)) }
@@ -93,7 +97,9 @@ class GoogleCastLink private constructor(private val context: CastContext) : Cas
             .setAutoplay(true)
             .apply { load.currentTimeSec?.let { setCurrentTime((it * 1000).toLong()) } }
             .build()
-        client.load(request)
+        client.load(request).setResultCallback { result ->
+            if (!result.status.isSuccess && result.status.statusCode !in unansweredLoads) events?.onLoadFailed(load)
+        }
     }
 
     override fun play() {
@@ -198,6 +204,11 @@ class GoogleCastLink private constructor(private val context: CastContext) : Cas
     }
 
     companion object {
+        /** A load that was replaced, called off or not answered yet, none of which says it failed. */
+        private val unansweredLoads = setOf(
+            CastStatusCodes.REPLACED, CastStatusCodes.CANCELED, CastStatusCodes.INTERRUPTED, CastStatusCodes.TIMEOUT,
+        )
+
         /**
          * Google Cast on this phone, or null where it can't be had: without
          * Google Play services, or with one too old for the Cast framework.

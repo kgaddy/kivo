@@ -383,6 +383,7 @@ abstract interface watch.kivo.player.core.cast/CastLink { // watch.kivo.player.c
 
     abstract interface Events { // watch.kivo.player.core.cast/CastLink.Events|null[0]
         abstract fun onLink(watch.kivo.player.core.cast/CastLinkState) // watch.kivo.player.core.cast/CastLink.Events.onLink|onLink(watch.kivo.player.core.cast.CastLinkState){}[0]
+        abstract fun onLoadFailed(watch.kivo.player.core.cast/CastLoad) // watch.kivo.player.core.cast/CastLink.Events.onLoadFailed|onLoadFailed(watch.kivo.player.core.cast.CastLoad){}[0]
         abstract fun onMedia(watch.kivo.player.core.cast/CastMedia?) // watch.kivo.player.core.cast/CastLink.Events.onMedia|onMedia(watch.kivo.player.core.cast.CastMedia?){}[0]
         abstract fun onMessage(kotlin/String) // watch.kivo.player.core.cast/CastLink.Events.onMessage|onMessage(kotlin.String){}[0]
         abstract fun onVolume(kotlin/Float) // watch.kivo.player.core.cast/CastLink.Events.onVolume|onVolume(kotlin.Float){}[0]
@@ -932,6 +933,12 @@ sealed interface watch.kivo.player.core.session/CastProblem { // watch.kivo.play
         final fun equals(kotlin/Any?): kotlin/Boolean // watch.kivo.player.core.session/CastProblem.Refused.equals|equals(kotlin.Any?){}[0]
         final fun hashCode(): kotlin/Int // watch.kivo.player.core.session/CastProblem.Refused.hashCode|hashCode(){}[0]
         final fun toString(): kotlin/String // watch.kivo.player.core.session/CastProblem.Refused.toString|toString(){}[0]
+    }
+
+    final object NotStarted : watch.kivo.player.core.session/CastProblem { // watch.kivo.player.core.session/CastProblem.NotStarted|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // watch.kivo.player.core.session/CastProblem.NotStarted.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // watch.kivo.player.core.session/CastProblem.NotStarted.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // watch.kivo.player.core.session/CastProblem.NotStarted.toString|toString(){}[0]
     }
 
     final object Unreachable : watch.kivo.player.core.session/CastProblem { // watch.kivo.player.core.session/CastProblem.Unreachable|null[0]

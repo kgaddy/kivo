@@ -394,6 +394,7 @@ public abstract interface class watch/kivo/player/core/cast/CastLink {
 
 public abstract interface class watch/kivo/player/core/cast/CastLink$Events {
 	public abstract fun onLink (Lwatch/kivo/player/core/cast/CastLinkState;)V
+	public abstract fun onLoadFailed (Lwatch/kivo/player/core/cast/CastLoad;)V
 	public abstract fun onMedia (Lwatch/kivo/player/core/cast/CastMedia;)V
 	public abstract fun onMessage (Ljava/lang/String;)V
 	public abstract fun onVolume (F)V
@@ -2107,6 +2108,13 @@ public final class watch/kivo/player/core/session/BookPlayerState {
 }
 
 public abstract interface class watch/kivo/player/core/session/CastProblem {
+}
+
+public final class watch/kivo/player/core/session/CastProblem$NotStarted : watch/kivo/player/core/session/CastProblem {
+	public static final field INSTANCE Lwatch/kivo/player/core/session/CastProblem$NotStarted;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class watch/kivo/player/core/session/CastProblem$Receiver : watch/kivo/player/core/session/CastProblem {
