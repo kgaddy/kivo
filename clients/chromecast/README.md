@@ -35,6 +35,8 @@ device's `Kivo-OS-Version` and `Kivo-Device-Model` from its user agent.
 - `test/`: the logic, under a stand-in for the Cast framework.
 
 The page uses only relative URLs, so it works at any path on any host.
+Because it is served without a build, keep JavaScript and CSS compatible
+with Chrome 90 (the browser on older Chromecasts running 1.56 firmware).
 
 ## Debugging
 
