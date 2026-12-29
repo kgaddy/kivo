@@ -92,7 +92,7 @@ export function capabilities(probe) {
  * at a higher frame rate than the largest size, a second entry says so.
  */
 function videoEntries(codec, of, probe, can) {
-  const top = of.at(-1);
+  const top = of[of.length - 1]; // not at(-1): older Chromecasts run Chrome 90, which has none
   const mime = top.mime || 'video/mp4';
   const level = (levelCandidates[codec] || []).find(([, codecs]) => can(mime, codecs));
   const codecs = level ? level[1] : top.codecs;
