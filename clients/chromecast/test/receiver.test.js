@@ -36,7 +36,7 @@ function setup(t, routes = {}, { logLines, answer = () => ({}), castProtocol = 3
   r.start({});
   t.after(() => {
     clearInterval(r.heartbeat);
-    for (const k of ['readyTimer', 'idleTimer', 'pausedTimer']) clearTimeout(r[k]);
+    for (const k of ['readyTimer', 'idleTimer', 'pausedTimer', 'stuckTimer']) clearTimeout(r[k]);
   });
   return { r, fw, srv, ui, plays, player: fw.player, context: fw.context };
 }
@@ -464,7 +464,7 @@ test('a media error falls back twice, then says it can\'t play', async (t) => {
   const { r, player, srv, ui } = setup(t, {
     'POST plays/[^/]+/fallback': ({ path }) => [201, started({ id: `fb-${path.split('/')[1]}`, url: 'plays/fb/hls/index.m3u8' })],
   });
-  await player.senderLoad(senderLoad());
+  await player.senderLoad(senderLoad({ localQuality: { mode: 'original' } }));
   player.state = 'PLAYING';
   player.time = 30;
   await r.onMediaError({ detailedErrorCode: 103 });
@@ -484,10 +484,138 @@ test('the server having no fallback left ends the cast', async (t) => {
   const { r, player, ui } = setup(t, {
     'POST plays/[^/]+/fallback': () => [409, { code: 'noFallback' }],
   });
-  await player.senderLoad(senderLoad());
+  await player.senderLoad(senderLoad({ localQuality: { mode: 'original' } }));
   await r.onMediaError({ detailedErrorCode: 103 });
   assert.equal(ui.screen, 'error');
   assert.equal(r.error, 'noFallback');
+});
+
+const LIMITED = { mode: 'limit', maxBitrateBps: 8000000 };
+const tick = async () => { for (let i = 0; i < 50; i++) await Promise.resolve(); };
+
+test('on Auto, a play with no fallback left steps down once, then says it can\'t play', async (t) => {
+  const { r, player, srv, plays, ui } = setup(t, { 'POST plays/[^/]+/fallback': () => [409, { code: 'noFallback' }] });
+  await player.senderLoad(senderLoad({ localQuality: { mode: 'auto' }, remoteQuality: { mode: 'auto' } }));
+  player.time = 90;
+  await r.onMediaError({ detailedErrorCode: 103 });
+  assert.equal(plays.length, 2);
+  assert.deepEqual(plays[1].body.settings.localQuality, LIMITED);
+  assert.deepEqual(plays[1].body.settings.remoteQuality, { mode: 'auto' });
+  assert.equal(plays[1].body.positionMs, 90000);
+  assert.equal(plays[1].body.versionId, 'v1');
+  assert.ok(srv.requests.some((q) => q.path === 'plays/play-1/stop'));
+  assert.equal(player.loads.at(-1).media.contentUrl, 'http://192.0.2.10:8484/api/v1/plays/play-2/hls/index.m3u8');
+  assert.equal(r.error, undefined);
+  await r.onMediaError({ detailedErrorCode: 103 });
+  assert.equal(plays.length, 2);
+  assert.equal(ui.screen, 'error');
+  assert.equal(r.error, 'noFallback');
+});
+
+test('on Auto, a play that used up its fallbacks steps down, by the remote quality when remote', async (t) => {
+  const { r, player, plays } = setup(t, {
+    'POST plays/[^/]+/fallback': () => [201, started({ id: 'fb', local: false })],
+  }, { answer: () => ({ local: false }) });
+  await player.senderLoad(senderLoad());
+  for (let i = 0; i < 3; i++) await r.onMediaError({ detailedErrorCode: 103 });
+  assert.equal(plays.length, 2);
+  assert.deepEqual(plays[1].body.settings, { remoteQuality: LIMITED });
+});
+
+test('on Auto, a play still loading after 25 seconds steps down once', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { r, player, plays, ui } = setup(t);
+  await player.senderLoad(senderLoad());
+  player.state = 'BUFFERING';
+  t.mock.timers.tick(24999);
+  await tick();
+  assert.equal(plays.length, 1);
+  t.mock.timers.tick(1);
+  await tick();
+  assert.equal(plays.length, 2);
+  assert.deepEqual(plays[1].body.settings.localQuality, LIMITED);
+  assert.equal(plays[1].body.positionMs, 60000);
+  assert.equal(ui.screen, 'loading');
+  assert.equal(r.error, undefined);
+  t.mock.timers.tick(60000);
+  await tick();
+  assert.equal(plays.length, 2);
+});
+
+test('a play that is playing, paused, on a chosen quality or already limited does not step down', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const cases = [
+    { act: ({ player }) => { player.state = 'PLAYING'; player.emit('PLAYING'); player.state = 'BUFFERING'; } },
+    { act: ({ player }) => { player.state = 'PAUSED'; } },
+    { custom: { localQuality: { mode: 'original' } } },
+    { custom: { localQuality: { mode: 'limit', maxBitrateBps: 12000000 } } },
+    { answer: () => ({ bitrateLimitBps: 4000000 }) },
+  ];
+  for (const { act, custom, answer } of cases) {
+    const s = setup(t, {}, { answer });
+    await s.player.senderLoad(senderLoad(custom));
+    act?.(s);
+    t.mock.timers.tick(30000);
+    await tick();
+    assert.equal(s.plays.length, 1);
+  }
+});
+
+test('a play stuck during an outage steps down only once the server answers', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { r, player, plays } = setup(t);
+  await player.senderLoad(senderLoad());
+  player.state = 'BUFFERING';
+  r.recovery = 'reconnecting';
+  t.mock.timers.tick(25000);
+  await tick();
+  assert.equal(plays.length, 1);
+  r.recovery = 'reloaded';
+  t.mock.timers.tick(25000);
+  await tick();
+  assert.equal(plays.length, 2);
+});
+
+test('stepping down from the next episode\'s stuck load does not show that load\'s failure', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { r, player, plays, ui } = setup(t);
+  await player.senderLoad(senderLoad());
+  await tick();
+  const load = player.load.bind(player);
+  let cancel;
+  player.load = (req) => {
+    if (!cancel) return new Promise((_, reject) => { cancel = reject; });
+    cancel(new Error('LOAD_CANCELLED'));
+    return load(req);
+  };
+  const next = r.playNext(false);
+  await tick();
+  player.state = 'BUFFERING';
+  t.mock.timers.tick(25000);
+  await next;
+  await tick();
+  assert.equal(plays.length, 3);
+  assert.equal(plays[2].body.workId, NEXT);
+  assert.deepEqual(plays[2].body.settings.localQuality, LIMITED);
+  assert.equal(r.error, undefined);
+  assert.equal(ui.screen, 'loading');
+});
+
+test('a newer cast during a step down plays, and the step down starts nothing', async (t) => {
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  const { r, player, plays } = setup(t, {
+    'POST plays/[^/]+/fallback': () => [409, { code: 'noFallback' }],
+    'POST plays/[^/]+/stop': async () => { await held; return [204]; },
+  });
+  await player.senderLoad(senderLoad());
+  const stepping = r.stepDown('failed');
+  await player.senderLoad(senderLoad());
+  release();
+  await stepping;
+  assert.equal(plays.length, 2);
+  assert.equal(r.started.id, 'play-2');
+  assert.equal(plays[1].body.settings, undefined);
 });
 
 test('a lost connection reloads the same play once until playback resumes', async (t) => {

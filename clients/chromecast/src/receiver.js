@@ -30,6 +30,10 @@ const STILL_WIDTH = 640;
 const IDLE_BACKDROPS = 6;
 /** How many times a play falls back: direct play to a transcode on an accelerator, then to one on the CPU. */
 const MAX_FALLBACKS = 2;
+/** Loading this long without playing, a play on Auto steps down. Senders give up on a cast after a minute. */
+const STUCK_MS = 25000;
+/** What Auto steps down to: 1080p on the server's quality ladder. */
+const STEP_DOWN_BPS = 8000000;
 
 /** What the TV says for an error, by the status's error code. */
 const errorLines = {
@@ -89,6 +93,8 @@ export class Receiver {
     this.readyTimer = undefined;
     this.idleTimer = undefined;
     this.pausedTimer = undefined;
+    this.stuckTimer = undefined;
+    this.loadCount = 0; // counts the receiver's own loads, so one replaced by the next doesn't report its failure
     this.objectUrls = [];
     this.generation = 0; // counts sender LOADs, so a slow idle screen doesn't cover a newer cast
     if (log.enabled) ui.onShow = (screen) => log.info('screen', { screen });
@@ -233,6 +239,7 @@ export class Receiver {
       if (url && this.started === started && !this.playingNow()) this.ui.loading({ ...heading(work, { long: true }), image: url });
     });
     this.startHeartbeat();
+    this.watchLoading(started);
   }
 
   /** Reads the next episode, for the up-next card. */
@@ -335,10 +342,13 @@ export class Receiver {
     req.media.customData = { protocol: PROTOCOL, prepared: key };
     this.prepared = { key, started, paused };
     this.switching = true;
+    const load = ++this.loadCount;
     try {
       await this.player.load(req);
+    } catch (e) {
+      if (load === this.loadCount) throw e;
     } finally {
-      this.switching = false;
+      if (load === this.loadCount) this.switching = false;
     }
   }
 
@@ -385,16 +395,25 @@ export class Receiver {
     }
   }
 
-  /** Starts the play again at its position: the server lost it, as on a restart. */
-  async restart() {
+  /**
+   * Starts the play again at its position: the server lost it, as on a
+   * restart, or with stop, the play still there is to be replaced.
+   */
+  async restart({ stop = false } = {}) {
     if (!this.choices || !this.server) return;
     const positionMs = this.currentMs();
     const server = this.server;
     const generation = this.generation;
-    const versionId = this.started?.versionId;
+    const old = this.started;
+    const versionId = old?.versionId;
     const paused = !!this.pausedAt;
     this.started = undefined;
     try {
+      if (stop && old) {
+        // Before the new play starts, so the two don't count against a stream limit together.
+        await server.stop(old.id, { positionMs: Math.max(0, Math.round(positionMs)) }).catch(() => {});
+        if (generation !== this.generation) return;
+      }
       const started = await this.startPlay(
         { ...this.choices, versionId, positionMs, saveForSeries: [] },
         () => generation === this.generation,
@@ -406,12 +425,52 @@ export class Receiver {
     }
   }
 
+  /** Steps a play on Auto down if it's still loading after STUCK_MS. */
+  watchLoading(play) {
+    this.clearTimer('stuckTimer');
+    if (this.pausedAt || !this.canStepDown()) return;
+    this.stuckTimer = setTimeout(() => {
+      if (this.started !== play || this.recovery === 'fallback' || ['PLAYING', 'PAUSED'].includes(this.playerState())) return;
+      // An outage isn't the quality's doing: wait for the server first.
+      if (this.recovery === 'reconnecting' || this.error) return this.watchLoading(play);
+      return this.stepDown('stuck');
+    }, STUCK_MS);
+  }
+
+  /** The setting that picked the play's quality. */
+  qualitySetting() {
+    return this.started?.local === false ? 'remoteQuality' : 'localQuality';
+  }
+
+  /** Whether the play is on Auto with no limit as low as the one it would step down to. */
+  canStepDown() {
+    if (!this.started) return false;
+    const mode = this.choices?.settings?.[this.qualitySetting()]?.mode || 'auto';
+    const limit = this.started.bitrateLimitBps;
+    return mode === 'auto' && !(limit && limit <= STEP_DOWN_BPS);
+  }
+
+  /**
+   * Plays on at a limited quality. Auto has no measured bandwidth on a Cast
+   * device, so the server sends the original, or a transcode near its
+   * bitrate, which an older Chromecast or a slow network may not manage.
+   * The limit stays for the rest of the cast, so it happens once.
+   */
+  stepDown(why) {
+    this.log.info('quality steps down', { why });
+    const limit = { mode: 'limit', maxBitrateBps: STEP_DOWN_BPS };
+    this.choices = { ...this.choices, settings: { ...this.choices.settings, [this.qualitySetting()]: limit } };
+    this.fallbacks = 0;
+    return this.restart({ stop: true });
+  }
+
   // ---- Playback events -------------------------------------------------------
 
   onPlaying() {
     if (!this.started) return;
     this.clearTimer('pausedTimer');
     this.clearTimer('idleTimer');
+    this.clearTimer('stuckTimer');
     this.pausedAt = 0;
     if (this.recovery !== 'fallback') this.recovery = undefined;
     if (!this.error) this.ui.playing();
@@ -567,7 +626,7 @@ export class Receiver {
       this.recovery = 'reconnecting';
       return this.beat(this.pausedAt ? 'paused' : 'buffering');
     }
-    if (this.fallbacks >= MAX_FALLBACKS) return this.fail('playbackFailed');
+    if (this.fallbacks >= MAX_FALLBACKS) return this.canStepDown() ? this.stepDown('failed') : this.fail('playbackFailed');
     this.recovery = 'fallback';
     this.fallbacks++;
     const server = this.server;
@@ -579,6 +638,7 @@ export class Receiver {
     } catch (err) {
       if (this.started !== play) return;
       if (err instanceof ApiError && err.status === 404) return this.restart();
+      if (err instanceof ApiError && err.code === 'noFallback' && this.canStepDown()) return this.stepDown('failed');
       this.failWith(err);
       return;
     }
@@ -600,6 +660,7 @@ export class Receiver {
     const image = this.ui.images?.[0];
     this.started = undefined;
     this.clearInterval('heartbeat');
+    this.clearTimer('stuckTimer');
     this.setError(code, message);
     if (this.playerState() !== 'IDLE') {
       this.switching = true;
@@ -648,6 +709,7 @@ export class Receiver {
     const play = this.started;
     this.clearInterval('heartbeat');
     this.clearTimer('pausedTimer');
+    this.clearTimer('stuckTimer');
     if (!play || !this.server) return;
     this.started = undefined;
     this.log.info('play ends', { why });
